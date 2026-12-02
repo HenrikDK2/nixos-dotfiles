@@ -1,0 +1,225 @@
+{ config, lib, pkgs, ... }:
+
+# Input-latency switches, one per change, so each can be measured on its own
+# and turned off again (docs/latency.md has the test procedure). The defaults
+# keep the settings this system already had; the experiments start off.
+
+let
+  cfg = config.latency;
+
+  # Raise the priority of the USB host controller's interrupt threads. Run by
+  # udev whenever an xHCI controller is added or bound, so it also covers
+  # controllers set up in the initrd (seen again at coldplug) and hotplugged
+  # ones. Shell builtins only, apart from one chrt per thread.
+  xhciIrqPriority = pkgs.writeShellScript "xhci-irq-priority" ''
+    declare -A irqs=()
+    for d in /proc/irq/*/xhci_hcd; do
+      [ -e "$d" ] || continue
+      n=''${d#/proc/irq/}
+      irqs[''${n%%/*}]=1
+    done
+    ((''${#irqs[@]})) || exit 0
+
+    # Thread names are "irq/N-xhci_hcd" (cut to 15 characters).
+    for c in /proc/[0-9]*/comm; do
+      IFS= read -r name < "$c" || continue
+      [[ $name == irq/* ]] || continue
+      n=''${name#irq/}
+      n=''${n%%-*}
+      [[ -n ''${irqs[$n]+x} ]] || continue
+      pid=''${c#/proc/}
+      ${pkgs.util-linux}/bin/chrt -f -p ${toString cfg.xhciIrqPriority.priority} "''${pid%/comm}"
+    done 2>/dev/null
+    exit 0
+  '';
+in
+{
+  options.latency = {
+    globalImmediatePresent = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Force every Vulkan app to IMMEDIATE presentation
+        (MESA_VK_WSI_PRESENT_MODE=immediate). Only the active fullscreen
+        window can tear under KWin, so windowed apps gain nothing and lose
+        FIFO throttling (they render uncapped) and in-game V-Sync toggles stop
+        working. DXVK and VKD3D-Proton already pick IMMEDIATE when V-Sync is
+        off in the game. Off: set it per game in the launch options instead.
+      '';
+    };
+
+    threadIrqs = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Run interrupt handlers as kernel threads (the threadirqs kernel
+        parameter). Every interrupt then costs a thread wake-up; what it buys
+        is that the threads' priorities can be set (xhciIrqPriority). Takes
+        effect at the next boot.
+      '';
+    };
+
+    xhciIrqPriority = {
+      enable = lib.mkEnableOption ''
+        a higher real-time priority for the USB (xHCI) interrupt threads, so
+        mouse and keyboard interrupts run before the other interrupt threads
+        (all SCHED_FIFO 50 with threadirqs). Needs threadIrqs. Expected effect:
+        microseconds, and only under heavy interrupt load'';
+
+      priority = lib.mkOption {
+        type = lib.types.ints.between 1 99;
+        default = 80;
+        description = ''
+          SCHED_FIFO priority of the xHCI interrupt threads. Above 50, the
+          default of every other interrupt thread. Check with
+          `ps -eLo rtprio,comm | sort -n` that nothing audio-critical runs
+          between 50 and this value.
+        '';
+      };
+    };
+
+    mglruMinTtl = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Protect the working set from eviction under memory pressure with
+          MGLRU's min_ttl_ms (kernel docs: "prevent the working set of N
+          milliseconds from getting evicted"). When a game plus the desktop
+          outgrow RAM and zram, the OOM killer ends a process instead of the
+          whole desktop stalling while recently used pages are evicted and
+          read back.
+        '';
+      };
+
+      ms = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 1000;
+        description = "Working-set protection window in milliseconds.";
+      };
+    };
+
+    gamePmQos = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          While GameBoost's game mode is on (desktops, and laptops on AC),
+          hold a CPU wake-up latency limit through PM QoS
+          (/dev/cpu_dma_latency), so idle cores stay out of the deep C-states
+          whose exit takes tens to hundreds of microseconds. Released the
+          moment the game ends or the helper dies. Costs idle power during
+          play (cores idle in C1 instead of CC6), which can also take a
+          little from the boost headroom of busy cores.
+        '';
+      };
+
+      maxLatencyUs = lib.mkOption {
+        type = lib.types.ints.between 0 1000000;
+        default = 2;
+        description = ''
+          Highest C-state exit latency allowed during a game, in
+          microseconds. 2 keeps C1 (exit ~1 us) and blocks the deeper states;
+          0 allows only polling and burns power on every idle core.
+        '';
+      };
+    };
+
+    scx = {
+      enable = lib.mkEnableOption ''
+        a sched_ext CPU scheduler (through scx_loader) in place of the
+        kernel's EEVDF. GameBoost's render-thread slice is skipped then, and
+        its cgroup cpu.weight boost only applies if the chosen scheduler
+        honours cgroup weights. Switch at runtime with `scxctl`'';
+
+      scheduler = lib.mkOption {
+        type = lib.types.str;
+        default = "scx_lavd";
+        description = "Scheduler scx_loader starts at boot.";
+      };
+
+      mode = lib.mkOption {
+        type = lib.types.enum [ "Auto" "Gaming" "PowerSave" "LowLatency" "Server" ];
+        default = "Gaming";
+        description = ''
+          scx_loader mode; picks the scheduler's flags (scx_lavd Gaming:
+          --performance --pinned-slice-us 500).
+        '';
+      };
+    };
+
+    inputUsbPowerOn = lib.mkEnableOption ''
+      keeping USB power management off for the mouse receiver, the wired
+      mouse and Wooting keyboards, so they can never be autosuspended. Only
+      matters if something turns autosuspend on for them; check with
+      `cat /sys/bus/usb/devices/*/power/control`'';
+
+    pipewireLowLatency = lib.mkEnableOption ''
+      a smaller PipeWire graph quantum (256 frames, apps may go down to 64 at
+      48 kHz), which lowers audio latency for voice chat and games that ask
+      for it. Lower quanta cost more CPU wake-ups and risk crackling'';
+  };
+
+  config = lib.mkMerge [
+    (lib.mkIf cfg.globalImmediatePresent {
+      environment.sessionVariables.MESA_VK_WSI_PRESENT_MODE = "immediate";
+    })
+
+    (lib.mkIf cfg.threadIrqs {
+      boot.kernelParams = [ "threadirqs" ];
+    })
+
+    (lib.mkIf cfg.xhciIrqPriority.enable {
+      assertions = [{
+        assertion = cfg.threadIrqs;
+        message = "latency.xhciIrqPriority needs latency.threadIrqs: without threadirqs there are no interrupt threads to raise.";
+      }];
+
+      services.udev.extraRules = ''
+        ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="xhci_hcd", RUN+="${xhciIrqPriority}"
+      '';
+    })
+
+    # "w-": a kernel without MGLRU (no such file) is not an error.
+    (lib.mkIf cfg.mglruMinTtl.enable {
+      systemd.tmpfiles.rules = [
+        "w- /sys/kernel/mm/lru_gen/min_ttl_ms - - - - ${toString cfg.mglruMinTtl.ms}"
+      ];
+    })
+
+    (lib.mkIf cfg.scx.enable {
+      services.scx-loader = {
+        enable = true;
+        config = {
+          default_sched = cfg.scx.scheduler;
+          default_mode = cfg.scx.mode;
+        };
+      };
+    })
+
+    (lib.mkIf cfg.inputUsbPowerOn {
+      services.udev.extraRules = ''
+        # Logitech receiver and wired PRO X 2, Wooting keyboards: no autosuspend
+        ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c54d|c09b", TEST=="power/control", ATTR{power/control}="on"
+        ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="31e3", TEST=="power/control", ATTR{power/control}="on"
+        ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="03eb", ATTR{idProduct}=="ff01|ff02", TEST=="power/control", ATTR{power/control}="on"
+      '';
+    })
+
+    (lib.mkIf cfg.pipewireLowLatency {
+      services.pipewire.extraConfig = {
+        pipewire."92-low-latency"."context.properties" = {
+          "default.clock.rate" = 48000;
+          "default.clock.quantum" = 256;
+          "default.clock.min-quantum" = 64;
+        };
+
+        pipewire-pulse."92-low-latency"."pulse.properties" = {
+          "pulse.min.req" = "64/48000";
+          "pulse.min.quantum" = "64/48000";
+          "pulse.default.req" = "256/48000";
+        };
+      };
+    })
+  ];
+}
