@@ -13,7 +13,6 @@ Versions this was checked against (flake.lock of 2026-11): kernel 7.3.4 (CachyOS
 | D3D12 and Vulkan games that support it | AMD Anti-Lag 2, built into RADV since Mesa 26.3; nothing to enable. | The game's own latency control turns on when it is enabled in the game's menu. |
 | Always | MGLRU working-set protection (`min_ttl_ms = 1000`). | When RAM and zram run out, a process is OOM-killed instead of the desktop stalling. |
 | Always | Mouse middle-button emulation pinned off. | With it on, libinput can hold back each left or right click for up to 50 ms, waiting for a chord. |
-| Always | No forced blur on fullscreen windows (mastertile effect). | Keeps the blur effect out of compositing a fullscreen game. `BlurFullScreen` in the effect's settings restores the old behaviour. |
 
 Already in place before these changes: GameBoost's priority, I/O, cgroup, GPU power-profile, PCIe/NVMe/SATA and render-thread boosts; `DelayFocusInterval = 0`; `PROTON_ENABLE_WAYLAND=1` (measured ~3 ms lower latency than XWayland); the immediate (tearing) Vulkan present mode.
 

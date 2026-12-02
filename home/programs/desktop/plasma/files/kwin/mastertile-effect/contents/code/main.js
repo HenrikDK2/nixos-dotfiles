@@ -17,8 +17,8 @@ class MasterTileAnimation {
         effect.configChanged.connect(this.loadConfig.bind(this));
         effects.windowAdded.connect(this.onWindowAdded.bind(this));
         effects.windowClosed.connect(this.onWindowClosed);
-        this.loadConfig();
         effects.stackingOrder.forEach(window => this.manage(window));
+        this.loadConfig();
     }
 
     loadConfig() {
@@ -30,24 +30,7 @@ class MasterTileAnimation {
             String(effect.readConfig("ExcludedClasses", "krunner,yakuake"))
                 .split(",").map(value => value.trim().toLowerCase()).filter(Boolean)
         );
-        this.blurFullScreen = effect.readConfig("BlurFullScreen", false) === true;
         this.configVersion = (this.configVersion || 0) + 1;
-        effects.stackingOrder.forEach(window => {
-            if (window.mta) this.updateBlur(window);
-        });
-    }
-
-    // Forced blur on every window except fullscreen ones (unless
-    // BlurFullScreen is set): nothing behind a fullscreen game needs
-    // blurring, and leaving the blur effect out of it rules it out as a
-    // reason for KWin to composite the game instead of scanning it out
-    // directly. Only calls setData on a change.
-    updateBlur(window) {
-        const state = window.mta;
-        const want = this.blurFullScreen || !window.fullScreen;
-        if (state.blurForced === want) return;
-        state.blurForced = want;
-        window.setData(Effect.WindowForceBlurRole, want ? true : null);
     }
 
     curveFor(index) {
@@ -95,12 +78,11 @@ class MasterTileAnimation {
             wasFullScreen: Boolean(window.fullScreen),
             excluded: false,
             excludedVersion: -1,
-            blurForced: false,  // nothing forced yet
         };
 
         // Keep blur independent of geometry animations and window.hasAlpha,
         // which may not be reliable during initial window setup.
-        this.updateBlur(window);
+        window.setData(Effect.WindowForceBlurRole, true);
 
         if (this.neverAnimates(window)) return;
 
@@ -115,7 +97,6 @@ class MasterTileAnimation {
         if (!state) return;
         state.wasFullScreen = Boolean(window.fullScreen);
         state.fsChangedAt = Date.now();
-        this.updateBlur(window);
     }
 
     onWindowClosed(window) {
@@ -151,8 +132,6 @@ class MasterTileAnimation {
         if (window.fullScreen || state.wasFullScreen) {
             state.wasFullScreen = Boolean(window.fullScreen);
             state.fsChangedAt = nowMs;
-            // Also covers KWin versions without windowFullScreenChanged.
-            this.updateBlur(window);
             return;
         }
         if (nowMs - state.fsChangedAt < FULLSCREEN_SETTLE_MS) return;
