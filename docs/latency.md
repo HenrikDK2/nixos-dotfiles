@@ -9,12 +9,11 @@ Versions this was checked against (flake.lock of 2026-11): kernel 7.3.4 (CachyOS
 | When | What | Why |
 |---|---|---|
 | Every game (GameBoost) | Holds a 2 µs CPU wake-up latency limit (`/dev/cpu_dma_latency`) for as long as game mode is on (desktops, laptops on AC). The kernel drops it the moment the game ends or the helper dies. | Idle cores stay in C1 instead of deep C-states that take tens to hundreds of µs to wake, which delays the game's threads, interrupts and timers. Costs idle power during play. |
-| Every Proton game, D3D9–11 | `PROTON_DXVK_LOWLATENCY=1` in the session: Proton-CachyOS uses its dxvk-low-latency build. | Upstream DXVK lets up to 3 finished frames queue when the GPU is the bottleneck; the fork's pacing keeps that queue short. Proton-CachyOS documents this mode as safe for anti-cheat games. |
-| D3D12 and Vulkan games that support it | AMD Anti-Lag 2, built into RADV since Mesa 26.3; nothing to enable. | The game's own latency control turns on when it is enabled in the game's menu. |
-| Always | MGLRU working-set protection (`min_ttl_ms = 1000`). | When RAM and zram run out, a process is OOM-killed instead of the desktop stalling. |
+| Every Proton game, D3D9–11 | `PROTON_DXVK_LOWLATENCY=1` in the session: Proton-CachyOS uses its dxvk-low-latency build (a DXVK 3.1.1-based release instead of the development DXVK it otherwise ships). | Upstream DXVK lets up to 3 finished frames queue when the GPU is the bottleneck; the fork's pacing keeps that queue short, at the cost of a few fps. Async shaders stay off in this mode; a Proton-CachyOS changelog says that "should make it safe" for anti-cheat games, while the fork's author says to use it at your own risk. |
+| Always | MGLRU working-set protection (`min_ttl_ms = 1000`). | When RAM and zram run out, a process is OOM-killed instead of the desktop stalling. That is usually the largest process, which can be the game. |
 | Always | Mouse middle-button emulation pinned off. | With it on, libinput can hold back each left or right click for up to 50 ms, waiting for a chord. |
 
-Already in place before these changes: GameBoost's priority, I/O, cgroup, GPU power-profile, PCIe/NVMe/SATA and render-thread boosts; `DelayFocusInterval = 0`; `PROTON_ENABLE_WAYLAND=1` (measured ~3 ms lower latency than XWayland); the immediate (tearing) Vulkan present mode.
+Already in place before these changes: GameBoost's priority, I/O, cgroup, GPU power-profile, PCIe/NVMe/SATA and render-thread boosts; `DelayFocusInterval = 0`; `PROTON_ENABLE_WAYLAND=1` (measured ~3 ms lower latency than XWayland); the immediate (tearing) Vulkan present mode. Games that integrate AMD Anti-Lag 2 can use it through RADV (Mesa 26.3+) once it is turned on in the game's menu; other games get nothing from that.
 
 ## Switches
 
@@ -72,8 +71,8 @@ To undo a change: `sudo nixos-rebuild switch --rollback`, or pick an older gener
 
 | Idea | Why not |
 |---|---|
-| Tearing rule for all windows, global `maxFrameLatency`/`VKD3D_SWAPCHAIN_LATENCY_FRAMES`, global `low_latency_layer` | Tried here and removed. Cursor drawn at the game's frame rate while tearing (bugs.kde.org 512591), GPU starvation and clock drops, and open crash and GPU-hang bugs. RADV's built-in Anti-Lag now covers what the layer added. |
-| `PROTON_VKD3D_LOWLATENCY` for D3D12 | The fork documents status limitations; D3D12 games get Anti-Lag 2 from RADV instead. |
+| Tearing rule for all windows, global `maxFrameLatency`/`VKD3D_SWAPCHAIN_LATENCY_FRAMES`, global `low_latency_layer` | Tried here and removed. Cursor drawn at the game's frame rate while tearing (bugs.kde.org 512591), GPU starvation and clock drops, and open crash and GPU-hang bugs. RADV now covers Anti-Lag 2 games natively, but not the layer's Reflex support. |
+| `PROTON_VKD3D_LOWLATENCY` for D3D12 | The fork documents status limitations. D3D12 games that integrate Anti-Lag 2 get it from RADV; others get nothing from this config. |
 | `usbhid.*poll`, xHCI interrupt moderation | No effect on xHCI / fixed at 40 µs, below the 125 µs report interval. |
 | `KWIN_DRM_NO_AMS`, `KWIN_FORCE_SW_CURSOR`, `KWIN_DRM_DISABLE_TRIPLE_BUFFERING`, `KWIN_DRM_OVERRIDE_SAFETY_MARGIN`, `KWIN_DRM_DELAY_VRR_CURSOR_UPDATES` | Lose atomic modesetting features, are workarounds that risk stutter, or no longer exist. Triple buffering is already off under VRR and tearing. |
 | `nohz_full`/`isolcpus`, `services.irqbalance` | Wine threads move between cores; irqbalance moves IRQs mid-session. |

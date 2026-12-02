@@ -67,11 +67,14 @@ in
           dxvk-low-latency fork Proton-CachyOS ships (PROTON_DXVK_LOWLATENCY=1).
           Its default pacing keeps the GPU's queue of finished-but-not-shown
           frames short when the game is GPU-bound, which is where upstream
-          DXVK's queue of up to 3 frames adds latency. No per-game setup: Steam
-          and Faugus inherit it from the session. Proton-CachyOS documents
-          this mode (low-latency only, no async shaders) as safe for
-          anti-cheat games. Direct3D 12 and native Vulkan games are not
-          affected; they get AMD Anti-Lag from RADV when they support it.
+          DXVK's queue of up to 3 frames adds latency; the fork's README notes
+          the pacing can cost a few fps. No per-game setup: Steam and Faugus
+          inherit it from the session. The fork is a release of its own
+          (based on DXVK 3.1.1) rather than the development DXVK Proton-CachyOS
+          otherwise uses. Anti-cheat: async shaders stay off in this mode, and
+          a Proton-CachyOS changelog says that "should make it safe" for
+          anti-cheat games, but the fork's author says to use it at your own
+          risk. Direct3D 12 and native Vulkan games are not affected.
         '';
       };
 
@@ -127,9 +130,11 @@ in
           Protect the working set from eviction under memory pressure with
           MGLRU's min_ttl_ms (kernel docs: "prevent the working set of N
           milliseconds from getting evicted"). When a game plus the desktop
-          outgrow RAM and zram, the OOM killer ends a process instead of the
-          whole desktop stalling while recently used pages are evicted and
-          read back.
+          outgrow RAM and zram (swappiness 150 already sends cold pages to
+          zram first), the OOM killer ends a process instead of the whole
+          desktop stalling while recently used pages are evicted and read
+          back. The process killed is usually the largest, which can be the
+          game itself.
         '';
       };
 
