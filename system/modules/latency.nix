@@ -11,34 +11,31 @@ let
   # interrupt threads. Runs as a systemd unit, not from udev directly:
   # systemd-udevd's sandbox (RestrictRealtime=yes) refuses SCHED_FIFO to its
   # RUN programs. Shell builtins only, apart from one chrt per thread.
+  #
+  # Threads are "irq/N-xhci_hcd" with MSI/MSI-X, "irq/N-xhci_hcd:usbM" with a
+  # legacy interrupt (which other devices may share, hence matching on the
+  # name, not N). A thread that exits mid-scan is skipped; any other failure
+  # is logged, but the unit stays active so that stopping it still puts the
+  # threads it did set back at 50.
   xhciIrqPriority = pkgs.writeShellScript "xhci-irq-priority" ''
     prio=$1
-    declare -A irqs=()
-    for d in /proc/irq/*/xhci_hcd; do
-      [ -e "$d" ] || continue
-      n=''${d#/proc/irq/}
-      irqs[''${n%%/*}]=1
-    done
-    ((''${#irqs[@]})) || exit 0
-
-    # Thread names are "irq/N-xhci_hcd" (cut to 15 characters). Threads
-    # can exit while this runs, so unreadable comm files are skipped.
-    rc=0
+    found=0
     for c in /proc/[0-9]*/comm; do
       { IFS= read -r name < "$c"; } 2>/dev/null || continue
-      [[ $name == irq/* ]] || continue
-      n=''${name#irq/}
-      n=''${n%%-*}
-      [[ -n ''${irqs[$n]+x} ]] || continue
+      [[ $name =~ ^irq/[0-9]+-xhci ]] || continue
+      found=1
       pid=''${c#/proc/}
       pid=''${pid%/comm}
       if ${pkgs.util-linux}/bin/chrt -f -p "$prio" "$pid"; then
         echo "$name ($pid): SCHED_FIFO $prio"
-      else
-        rc=1
+      elif [ -e "/proc/$pid" ]; then
+        echo "$name ($pid): could not set SCHED_FIFO $prio" >&2
       fi
     done
-    exit "$rc"
+    if ((!found)) && compgen -G "/sys/bus/pci/drivers/xhci_hcd/0000:*" >/dev/null; then
+      echo "xHCI controllers are bound, but no xHCI interrupt threads were found (is threadirqs on?)" >&2
+    fi
+    exit 0
   '';
 
   minTtlPath = "/sys/kernel/mm/lru_gen/min_ttl_ms";
