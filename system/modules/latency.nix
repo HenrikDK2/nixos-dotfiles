@@ -1,8 +1,8 @@
 { config, lib, pkgs, ... }:
 
 # Input-latency switches, one per change, so each can be measured on its own
-# and turned off again (docs/latency.md has the test procedure). The defaults
-# keep the settings this system already had; the experiments start off.
+# and turned off again (docs/latency.md). Everything here applies by itself:
+# nothing is set per game. The experiments start off.
 
 let
   cfg = config.latency;
@@ -44,8 +44,38 @@ in
         window can tear under KWin, so windowed apps gain nothing and lose
         FIFO throttling (they render uncapped) and in-game V-Sync toggles stop
         working. DXVK and VKD3D-Proton already pick IMMEDIATE when V-Sync is
-        off in the game. Off: set it per game in the launch options instead.
+        off in the game, so with this off games still tear when asked to.
       '';
+    };
+
+    protonLowLatency = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Run every Proton-CachyOS game's Direct3D 9-11 through the
+          dxvk-low-latency fork Proton-CachyOS ships (PROTON_DXVK_LOWLATENCY=1).
+          Its default pacing keeps the GPU's queue of finished-but-not-shown
+          frames short when the game is GPU-bound, which is where upstream
+          DXVK's queue of up to 3 frames adds latency. No per-game setup: Steam
+          and Faugus inherit it from the session. Proton-CachyOS documents
+          this mode (low-latency only, no async shaders) as safe for
+          anti-cheat games. Direct3D 12 and native Vulkan games are not
+          affected; they get AMD Anti-Lag from RADV when they support it.
+        '';
+      };
+
+      vrr = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Use the fork's VRR pacing (DXVK_FRAME_PACE=low-latency-vrr): it
+          also caps the frame rate 5% below the refresh rate, so frames never
+          wait for V-Sync. Only for a monitor with Adaptive Sync on in KWin
+          (System Settings > Display; "Automatic" is enough): on a fixed
+          refresh rate the cap makes motion uneven.
+        '';
+      };
     };
 
     threadIrqs = lib.mkOption {
@@ -163,6 +193,14 @@ in
   config = lib.mkMerge [
     (lib.mkIf cfg.globalImmediatePresent {
       environment.sessionVariables.MESA_VK_WSI_PRESENT_MODE = "immediate";
+    })
+
+    (lib.mkIf cfg.protonLowLatency.enable {
+      environment.sessionVariables = {
+        PROTON_DXVK_LOWLATENCY = "1";
+      } // lib.optionalAttrs cfg.protonLowLatency.vrr {
+        DXVK_FRAME_PACE = "low-latency-vrr";
+      };
     })
 
     (lib.mkIf cfg.threadIrqs {
