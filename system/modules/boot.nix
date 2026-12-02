@@ -24,7 +24,7 @@
 
     # Gaming latency optimizations
     "preempt=full"                  # Request full kernel preemption; may improve scheduling responsiveness, with possible throughput overhead
-    "threadirqs"                    # Convert eligible hardware interrupt handlers into schedulable threads; may improve interrupt responsiveness
+    # threadirqs: latency.threadIrqs in latency.nix
   ]
 
   # Desktops only: laptops keep HDMI/DP audio from an AMD GPU, and staggered
@@ -64,8 +64,6 @@
     # Enable Proton's WoW64 mode (64-bit and 32-bit Windows applications).
     PROTON_USE_WOW64 = "1";
 
-    # Force immediate Vulkan presentation through Mesa.
-    # Reduces VSync-related presentation latency but allows screen tearing.
-    MESA_VK_WSI_PRESENT_MODE = "immediate";
+    # MESA_VK_WSI_PRESENT_MODE: latency.globalImmediatePresent in latency.nix
   };
 }

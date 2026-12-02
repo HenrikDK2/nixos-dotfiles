@@ -109,6 +109,14 @@ set_cpu_performance() {
     done
 }
 
+# Keep idle cores out of deep C-states for the game (gameboost-pmqos, see
+# latency.gamePmQos). --no-block: nothing here depends on it, and the hold
+# ends when the unit stops or the helper dies.
+hold_wakeup_latency() {
+    [[ ${GAMEBOOST_PMQOS-} == 1 ]] || return 0
+    systemctl start --no-block gameboost-pmqos.service 2>/dev/null
+}
+
 # try_write FILE VALUE: write VALUE to a sysfs file; fails if the kernel
 # rejects it.
 try_write() {
@@ -422,6 +430,7 @@ main() {
     if ! is_laptop || on_ac; then
         set_cpu_performance
         set_gpu_performance
+        hold_wakeup_latency
     fi
 
     stop_cups
