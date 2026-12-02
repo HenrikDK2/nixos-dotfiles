@@ -7,11 +7,12 @@
 let
   cfg = config.latency;
 
-  # Raise the priority of the USB host controller's interrupt threads. Run by
-  # udev whenever an xHCI controller is added or bound, so it also covers
-  # controllers set up in the initrd (seen again at coldplug) and hotplugged
-  # ones. Shell builtins only, apart from one chrt per thread.
+  # Set the SCHED_FIFO priority (first argument) of the USB host controllers'
+  # interrupt threads. Runs as a systemd unit, not from udev directly:
+  # systemd-udevd's sandbox (RestrictRealtime=yes) refuses SCHED_FIFO to its
+  # RUN programs. Shell builtins only, apart from one chrt per thread.
   xhciIrqPriority = pkgs.writeShellScript "xhci-irq-priority" ''
+    prio=$1
     declare -A irqs=()
     for d in /proc/irq/*/xhci_hcd; do
       [ -e "$d" ] || continue
@@ -20,18 +21,27 @@ let
     done
     ((''${#irqs[@]})) || exit 0
 
-    # Thread names are "irq/N-xhci_hcd" (cut to 15 characters).
+    # Thread names are "irq/N-xhci_hcd" (cut to 15 characters). Threads
+    # can exit while this runs, so unreadable comm files are skipped.
+    rc=0
     for c in /proc/[0-9]*/comm; do
-      IFS= read -r name < "$c" || continue
+      { IFS= read -r name < "$c"; } 2>/dev/null || continue
       [[ $name == irq/* ]] || continue
       n=''${name#irq/}
       n=''${n%%-*}
       [[ -n ''${irqs[$n]+x} ]] || continue
       pid=''${c#/proc/}
-      ${pkgs.util-linux}/bin/chrt -f -p ${toString cfg.xhciIrqPriority.priority} "''${pid%/comm}"
-    done 2>/dev/null
-    exit 0
+      pid=''${pid%/comm}
+      if ${pkgs.util-linux}/bin/chrt -f -p "$prio" "$pid"; then
+        echo "$name ($pid): SCHED_FIFO $prio"
+      else
+        rc=1
+      fi
+    done
+    exit "$rc"
   '';
+
+  minTtlPath = "/sys/kernel/mm/lru_gen/min_ttl_ms";
 in
 {
   options.latency = {
@@ -93,7 +103,8 @@ in
       enable = lib.mkEnableOption ''
         a higher real-time priority for the USB (xHCI) interrupt threads, so
         mouse and keyboard interrupts run before the other interrupt threads
-        (all SCHED_FIFO 50 with threadirqs). Needs threadIrqs. Expected effect:
+        (all SCHED_FIFO 50 with threadirqs). Needs threadIrqs. Applies on
+        switch; turning it off puts the threads back at 50. Expected effect:
         microseconds, and only under heavy interrupt load'';
 
       priority = lib.mkOption {
@@ -182,7 +193,9 @@ in
       keeping USB power management off for the mouse receiver, the wired
       mouse and Wooting keyboards, so they can never be autosuspended. Only
       matters if something turns autosuspend on for them; check with
-      `cat /sys/bus/usb/devices/*/power/control`'';
+      `cat /sys/bus/usb/devices/*/power/control`. Applies when a device is
+      plugged in, so replug or reboot after switching; turning it off does
+      not reset devices already set'';
 
     pipewireLowLatency = lib.mkEnableOption ''
       a smaller PipeWire graph quantum (256 frames, apps may go down to 64 at
@@ -213,16 +226,39 @@ in
         message = "latency.xhciIrqPriority needs latency.threadIrqs: without threadirqs there are no interrupt threads to raise.";
       }];
 
+      # Started at boot; restarted when a controller is bound later
+      # (hotplug), since a running oneshot ignores another start. Stopping it
+      # (option turned off, rollback) puts the threads back at 50.
+      systemd.services.xhci-irq-priority = {
+        description = "Raise USB (xHCI) interrupt thread priority";
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${xhciIrqPriority} ${toString cfg.xhciIrqPriority.priority}";
+          ExecStop = "${xhciIrqPriority} 50";
+        };
+      };
+
       services.udev.extraRules = ''
-        ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="xhci_hcd", RUN+="${xhciIrqPriority}"
+        ACTION=="bind", SUBSYSTEM=="pci", DRIVER=="xhci_hcd", RUN+="${config.systemd.package}/bin/systemctl --no-block try-restart xhci-irq-priority.service"
       '';
     })
 
-    # "w-": a kernel without MGLRU (no such file) is not an error.
+    # A unit rather than a tmpfiles line so that turning the option off, or
+    # rolling back, writes the kernel default (0) again without a reboot.
     (lib.mkIf cfg.mglruMinTtl.enable {
-      systemd.tmpfiles.rules = [
-        "w- /sys/kernel/mm/lru_gen/min_ttl_ms - - - - ${toString cfg.mglruMinTtl.ms}"
-      ];
+      systemd.services.mglru-min-ttl = {
+        description = "MGLRU working-set protection";
+        wantedBy = [ "multi-user.target" ];
+        unitConfig.ConditionPathExists = minTtlPath;
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          ExecStart = "${pkgs.runtimeShell} -c 'echo ${toString cfg.mglruMinTtl.ms} > ${minTtlPath}'";
+          ExecStop = "${pkgs.runtimeShell} -c 'echo 0 > ${minTtlPath}'";
+        };
+      };
     })
 
     (lib.mkIf cfg.scx.enable {

@@ -32,9 +32,9 @@ latency.protonLowLatency.vrr = true;
 | `mglruMinTtl.enable` / `.ms` | on / 1000 | Working-set protection above. |
 | `globalImmediatePresent` | on (unchanged) | `MESA_VK_WSI_PRESENT_MODE=immediate` for every Vulkan app. Only the active fullscreen window can tear in KWin, so windowed apps gain nothing; they lose V-Sync throttling (uncapped rendering, heat) and in-game V-Sync toggles stop working. Games already use immediate mode when V-Sync is off in their own settings, so turning this off keeps tearing in games. |
 | `threadIrqs` | on (unchanged) | `threadirqs` kernel parameter. On its own it adds a thread wake-up per interrupt; it is what makes `xhciIrqPriority` possible. |
-| `xhciIrqPriority.enable` / `.priority` | off / 80 | USB controller interrupt threads at SCHED_FIFO 80, above the other interrupt threads (50). Microseconds at most; no published measurement. |
+| `xhciIrqPriority.enable` / `.priority` | off / 80 | USB controller interrupt threads at SCHED_FIFO 80, above the other interrupt threads (50), set by `xhci-irq-priority.service` (check with `ps -eLo rtprio,comm \| grep xhci`). Turning it off puts them back at 50. Microseconds at most; no published measurement. |
 | `scx.enable` / `.scheduler` / `.mode` | off / `scx_lavd` / `Gaming` | sched_ext CPU scheduler via scx_loader. Unknown benefit on a desktop. GameBoost's render-thread slice is skipped under it, and its cgroup weight boost depends on the scheduler. |
-| `inputUsbPowerOn` | off | Never autosuspend the mouse receiver, wired mouse and Wooting keyboards. Only matters if something turned autosuspend on (`cat /sys/bus/usb/devices/*/power/control`). |
+| `inputUsbPowerOn` | off | Never autosuspend the mouse receiver, wired mouse and Wooting keyboards. Only matters if something turned autosuspend on (`cat /sys/bus/usb/devices/*/power/control`). Applies when a device is plugged in: replug or reboot after switching. |
 | `pipewireLowLatency` | off | PipeWire quantum 256 (apps may go to 64) at 48 kHz: lower audio latency, more risk of crackling. |
 
 Not changed, on purpose:
@@ -66,7 +66,7 @@ To compare a switch on and off, keep the game, scene and settings the same, run 
 | Polling rate | `evhz` |
 | Input to screen | [click2photon](https://github.com/marconett/click2photon) or a slow-motion camera |
 
-To undo a change: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the boot menu.
+To undo a change: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the boot menu. `threadIrqs` and `inputUsbPowerOn` only change at the next boot (or replug); the rest apply and undo on switch.
 
 ## Considered and left out
 
