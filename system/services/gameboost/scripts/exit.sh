@@ -42,6 +42,8 @@ set_cpu_governor() {
     local cpu governor available epp
 
     systemctl stop --no-block gameboost-hold.service 2>/dev/null
+    [[ ${GAMEBOOST_PMQOS-} == 1 ]] &&
+        systemctl stop --no-block gameboost-pmqos.service 2>/dev/null
 
     restore_saved '@(*cpufreq*|*intel_pstate*|*amd_x3d_mode*|*cpu.weight*)' && return
 

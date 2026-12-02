@@ -1,6 +1,8 @@
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
+  pmqos = config.latency.gamePmQos;
+
   gameboost = pkgs.stdenv.mkDerivation {
     name = "gameboost";
 
@@ -8,7 +10,8 @@ let
 
     dontConfigure = true;
 
-    # libsystemd for gameboost-hold only; gameboostd itself links just libc.
+    # libsystemd for gameboost-hold and gameboost-pmqos (sd_notify);
+    # gameboostd itself links just libc.
     buildInputs = [ pkgs.systemd ];
 
     # Dynamically linked on purpose: libc pages are shared with every other
@@ -19,6 +22,7 @@ let
 
       $CC -O2 -s -Wall src/gameboostd.c -o gameboostd
       $CC -O2 -s -Wall src/gameboost-hold.c -o gameboost-hold -lsystemd
+      $CC -O2 -s -Wall src/gameboost-pmqos.c -o gameboost-pmqos -lsystemd
 
       runHook postBuild
     '';
@@ -28,7 +32,7 @@ let
 
       install -d "$out/libexec/gameboost"
 
-      install -m755 gameboostd gameboost-hold \
+      install -m755 gameboostd gameboost-hold gameboost-pmqos \
         scripts/main.sh scripts/start.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
 
@@ -85,6 +89,38 @@ in
     };
   };
 
+  # Started by start.sh while a game runs (desktops, laptops on AC) and
+  # stopped by exit.sh; see latency.gamePmQos in system/modules/latency.nix.
+  # PartOf: stopping or restarting GameBoost also drops the limit, and the
+  # kernel drops it by itself if the helper dies.
+  systemd.services.gameboost-pmqos = lib.mkIf pmqos.enable {
+    description = "GameBoost: limit CPU wake-up latency during a game";
+    partOf = [ "gameboost.service" ];
+
+    serviceConfig = {
+      Type = "notify";
+      ExecStart =
+        "${gameboost}/libexec/gameboost/gameboost-pmqos ${toString pmqos.maxLatencyUs}";
+      TimeoutStartSec = "5s";
+
+      # Root only to open the root-only /dev/cpu_dma_latency; nothing else.
+      CapabilityBoundingSet = "";
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      PrivateNetwork = true;
+      DevicePolicy = "closed";
+      DeviceAllow = [ "/dev/cpu_dma_latency w" ];
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectControlGroups = true;
+      RestrictAddressFamilies = [ "AF_UNIX" ];
+      MemoryDenyWriteExecute = true;
+      SystemCallArchitectures = "native";
+    };
+  };
+
   systemd.services.gameboost = {
     description = "GameBoost game performance monitor";
 
@@ -104,6 +140,9 @@ in
       util-linux  # renice, ionice, setpriv
       libnotify   # notify-send
     ];
+
+    # Tells start.sh and exit.sh whether gameboost-pmqos exists.
+    environment.GAMEBOOST_PMQOS = if pmqos.enable then "1" else "0";
 
     serviceConfig = {
       Type = "simple";
