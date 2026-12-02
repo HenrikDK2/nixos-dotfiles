@@ -7,6 +7,28 @@ readonly POL="SquareEnix/FINAL FANTASY XI"
 readonly BACKUP_DIR="$HOME/FFXI_BACKUP"
 readonly ARCHIVE="$HOME/FFXI_BACKUP.7z"
 
+# XIris 1.0.6 (https://github.com/KraturLabs/XIris) is installed by copying
+# these files beside pol.exe or the game loader. xiris.ini holds its settings.
+readonly XIRIS_FILES=(
+	d3d8.dll
+	xiris-helper.exe
+	nvngx_dlss.dll
+	nvngx_dlssd.dll
+	nvngx_dlssg.dll
+	amd_fidelityfx_loader_dx12.dll
+	amd_fidelityfx_upscaler_dx12.dll
+	amd_fidelityfx_framegeneration_dx12.dll
+	amd_fidelityfx_denoiser_dx12.dll
+	xiris.ini
+)
+# Folders, relative to the game dir, where XIris may be installed. Windower
+# (and its addons/xiris) is already backed up as a whole.
+readonly XIRIS_DIRS=(
+	"SquareEnix/PlayOnlineViewer"
+	"$POL"
+	.
+)
+
 die() { echo "$*" >&2; exit 1; }
 
 library_dirs() {
@@ -65,34 +87,79 @@ locate() {
 	return 0
 }
 
-# Copy the files we care about from $1 to $2, keeping relative paths
-transfer() {
-	mkdir -p "$2"
-	(
-		cd "$1" || exit 1
-		for item in settings.xml Windower "$POL/USER" "$POL"/Tools*; do
-			# if, not `&&`: a missing optional item must not fail the subshell
-			if [ -e "$item" ]; then
-				cp -rf --parents "$item" "$2/"
-			fi
+# Relative paths, under the game dir, of the files we care about
+backup_items() {
+	local dir file
+	printf '%s\n' settings.xml Windower "$POL/USER" "$POL"/Tools*
+	for dir in "${XIRIS_DIRS[@]}"; do
+		for file in "${XIRIS_FILES[@]}"; do
+			if [ "$dir" = . ]; then echo "$file"; else echo "$dir/$file"; fi
 		done
-	)
+	done
+}
+
+# Copy the files we care about from $1 to $2, keeping relative paths, and
+# list each one copied. Missing items are skipped. Sets COPIED to the count.
+transfer() {
+	local item
+	COPIED=0
+	mkdir -p "$2"
+	# The glob in backup_items expands relative to the cwd, so cd first
+	pushd "$1" >/dev/null || return 1
+	while IFS= read -r item; do
+		# if, not `&&`: a missing optional item must not fail the function
+		if [ -e "$item" ]; then
+			cp -rf --parents -- "$item" "$2/" || { popd >/dev/null; return 1; }
+			echo "  + $item"
+			COPIED=$((COPIED + 1))
+		fi
+	done < <(backup_items)
+	popd >/dev/null
+}
+
+# Say which XIris files were found, so a half-installed copy stands out
+report_xiris() {
+	local dir file found missing
+	for dir in "${XIRIS_DIRS[@]}"; do
+		[ -e "$1/$dir/d3d8.dll" ] || [ -e "$1/$dir/xiris-helper.exe" ] || continue
+		missing=()
+		found=0
+		for file in "${XIRIS_FILES[@]}"; do
+			[ "$file" = xiris.ini ] && continue # settings: optional
+			if [ -e "$1/$dir/$file" ]; then found=$((found + 1)); else missing+=("$file"); fi
+		done
+		echo "XIris files in '$dir': $found of $((${#XIRIS_FILES[@]} - 1))"
+		if [ "${#missing[@]}" -gt 0 ]; then
+			echo "  Not found (fine if this isn't XIris, e.g. dgVoodoo): ${missing[*]}"
+		fi
+	done
 }
 
 write_installer() {
 	{
 		echo '#!/bin/bash'
-		declare -p GAME DEFAULT_APP_ID POL
-		declare -f die library_dirs find_in_libraries app_id locate transfer
+		echo 'set -euo pipefail'
+		declare -p GAME DEFAULT_APP_ID POL XIRIS_FILES XIRIS_DIRS
+		declare -f die library_dirs find_in_libraries app_id locate backup_items transfer
 		cat <<'EOS'
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 locate || die "FFXI isn't installed. Install it first, or set FFXI_DIR."
 echo "Installing into: $FFXI_DIR"
 transfer "$PWD" "$FFXI_DIR"
-echo "FFXI backup installation complete."
+echo "FFXI backup installation complete ($COPIED items)."
 EOS
 	} > "$BACKUP_DIR/install.sh"
 	chmod +x "$BACKUP_DIR/install.sh"
+}
+
+# Move an earlier archive aside instead of deleting it
+keep_old_archive() {
+	[ -e "$ARCHIVE" ] || return 0
+	local old
+	old="${ARCHIVE%.7z}-$(date -r "$ARCHIVE" +%Y%m%d-%H%M%S).7z"
+	[ -e "$old" ] && die "Both $ARCHIVE and $old exist; move one away first."
+	mv -- "$ARCHIVE" "$old"
+	echo "Previous backup kept as: $old"
 }
 
 # 7z prompts for the password itself, keeping it out of `ps` and history
@@ -108,9 +175,20 @@ main() {
 	echo "Game:   $FFXI_DIR"
 	echo "Prefix: ${PREFIX_DIR:-not found}"
 
-	rm -rf "$BACKUP_DIR" "$ARCHIVE"
+	# A leftover staging dir is a failed earlier run's only copy: don't wipe it
+	[ -e "$BACKUP_DIR" ] && die "$BACKUP_DIR already exists (left by an earlier run?). Move or delete it, then retry."
+
+	echo -e "\nCopying:"
 	transfer "$FFXI_DIR" "$BACKUP_DIR"
+	if [ "$COPIED" -eq 0 ]; then
+		rm -rf "$BACKUP_DIR"
+		die "Nothing to back up in $FFXI_DIR."
+	fi
+	echo "$COPIED items copied."
+	report_xiris "$FFXI_DIR"
+
 	write_installer
+	keep_old_archive
 	create_archive
 }
 
