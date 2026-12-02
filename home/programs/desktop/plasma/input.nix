@@ -1,5 +1,9 @@
 { ... }:
 
+# middleButtonEmulation: libinput holds back every left or right press for up
+# to 50 ms to see whether the other button follows (a left+right chord would
+# then be a middle click). These mice have a middle button, so it is pinned
+# off rather than left to the default.
 {
   programs.plasma.input.mice = [
     {
@@ -8,6 +12,7 @@
       vendorId = "046d";
       productId = "40a9";
       accelerationProfile = "none";
+      middleButtonEmulation = false;
       enable = true;
     }
 
@@ -17,6 +22,7 @@
       vendorId = "046d";
       productId = "c54d";
       accelerationProfile = "none";
+      middleButtonEmulation = false;
       enable = true;
     }
 
@@ -26,6 +32,7 @@
       vendorId = "046d";
       productId = "c09b";
       accelerationProfile = "none";
+      middleButtonEmulation = false;
       enable = true;
     }
   ];
