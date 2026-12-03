@@ -13,7 +13,6 @@ in
     {
       hardware.graphics = {
         enable = true;
-        enable32Bit = true;
       };
 
       # The per-user Mesa shader cache is shared by the desktop, Faugus/umu
