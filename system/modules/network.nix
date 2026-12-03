@@ -7,10 +7,13 @@
   # path. Nothing here adds iptables rules of its own.
   networking.nftables.enable = true;
 
-  # The kernel already filters loosely: systemd's 50-default.conf sets
+  # IPv4: the kernel already filters loosely. systemd's 50-default.conf sets
   # rp_filter=2 on each interface, and the kernel uses the higher of "all" and
   # the interface. The firewall's loose chain would repeat that with a route
-  # lookup on every received packet. IPv6 is off (system-tuning).
+  # lookup on every received packet. IPv6 has no kernel rp_filter, and
+  # NetworkManager can turn IPv6 back on per connection despite
+  # system-tuning's disable_ipv6. On a single uplink with a default route the
+  # loose check accepts every source address anyway, so nothing is lost.
   networking.firewall.checkReversePath = false;
 
   # ModemManager only serves mobile-broadband modems, and it probes serial and

@@ -912,8 +912,8 @@ A second pass over areas round 1 didn't cover: system services, rebuild and boot
 ### R2.3 Background helpers
 
 - **powerdevil without libddcutil** (`POWERDEVIL_NO_DDCUTIL=1`, a drop-in in `system/modules/desktop.nix`). libddcutil 3.0.2 keeps a display-recheck thread that wakes every 100 ms for the whole session (~10 wakeups/s outside games). DDC/CI brightness needs read/write `/dev/i2c-*`, which only `hardware.i2c` grants here, so it can't work anyway. The drop-in exists only while `hardware.i2c.enable` is false.
-- **Dolphin's FileManager1 daemon ends after 15 minutes** (drop-in in `system/modules/desktop.nix`). "Show in folder" from Firefox, Thunderbird, qBittorrent, Plasma notifications or the portal D-Bus-activates `dolphin --daemon`, which then never exits (10–25 MB private). Its windows run as their own app units and stay open. The next call starts it again. A Properties dialog opened through FileManager1 runs inside the daemon and closes with it.
-- **No duplicate reverse-path check** (`networking.firewall.checkReversePath = false`). The kernel already does loose reverse-path filtering (systemd's `50-default.conf` sets `rp_filter=2` per interface, and the kernel takes the higher of `all` and the interface). The nftables loose chain repeated it with a FIB lookup per received packet. IPv6 is off.
+- **Dolphin's FileManager1 daemon ends 15 minutes after it started** (drop-in in `system/modules/desktop.nix`). "Show in folder" from Firefox, Thunderbird, qBittorrent, Plasma notifications or the portal D-Bus-activates `dolphin --daemon`, which then never exits (10–25 MB private). The folder windows it opens run as their own app units and stay open, and the next call starts the daemon again. The limit is a fixed deadline from the daemon's start, not an idle timer. That only matters for a Properties dialog requested over FileManager1 (`ShowItemProperties`), which runs inside the daemon and closes at the deadline; nothing here makes that call, since apps open Properties themselves.
+- **No duplicate reverse-path check** (`networking.firewall.checkReversePath = false`). The kernel already does loose reverse-path filtering (systemd's `50-default.conf` sets `rp_filter=2` per interface, and the kernel takes the higher of `all` and the interface). The nftables loose chain repeated it with a FIB lookup per received packet. IPv6 has no kernel equivalent, but on a single uplink with a default route the loose check accepts every source address anyway (NetworkManager can turn IPv6 back on per connection).
 - Both drop-ins are raw unit text (`systemd.user.units.<unit>`, `overrideStrategy = "asDropin"`). `systemd.user.services.<unit>.environment` on a unit shipped by a package would also set NixOS's default `PATH`, which the Dolphin daemon would pass to every window it opens.
 
 ### R2.4 GameBoost
@@ -925,7 +925,8 @@ A second pass over areas round 1 didn't cover: system services, rebuild and boot
 
 Decided: the `steam-config-nix` flake input and its Python patcher are gone. `steam-set-default-proton` (in `home/programs/gaming/steam.nix`, with `set-default-proton.awk`) writes only the default compatibility tool into `config.vdf`:
 
-- it runs at login, before Steam's autostart;
+- it runs at login, ordered before Steam's autostart unit;
+- it matches block names regardless of case (some installs write `"valve"`), as the old patcher did;
 - it writes again only when the value in `steam.nix` changes (a stamp holds the last written name), so a different default picked in Steam's settings stays until then;
 - it is skipped while Steam runs (Steam rewrites the file on exit) and before Steam's first start (no `config.vdf` yet), and retries at the next login;
 - a file with an unexpected layout is left as it is.

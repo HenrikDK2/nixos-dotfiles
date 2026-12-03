@@ -9,7 +9,9 @@
 # created. Usage: awk -v tool=NAME -f set-default-proton.awk config.vdf
 #
 # Steam writes one token per line: a block name alone on its line, then "{"
-# and "}" on lines of their own, and leaves as "key"<tabs>"value".
+# and "}" on lines of their own, and leaves as "key"<tabs>"value". Keys are
+# case-insensitive (some installs have "valve"), so paths are compared in
+# lower case; lines are printed as Steam wrote them.
 
 function indent(n,    s) {
   s = ""
@@ -27,7 +29,8 @@ function tool_block(d) {
   leaf(d, "priority", "75")
 }
 
-# Path of the block opened at depth d, e.g. "InstallConfigStore/Software".
+# Lower-case path of the block opened at depth d, e.g.
+# "installconfigstore/software".
 function path_at(d,    i, p) {
   p = ""
   for (i = 1; i <= d; i++) p = p (i > 1 ? "/" : "") stack[i]
@@ -36,7 +39,8 @@ function path_at(d,    i, p) {
 
 BEGIN {
   if (tool == "") { print "set-default-proton: tool not set" > "/dev/stderr"; exit 2 }
-  target = "InstallConfigStore/Software/Valve/Steam/CompatToolMapping/0"
+  steam = "installconfigstore/software/valve/steam"
+  target = steam "/compattoolmapping/0"
   depth = 0
   pending = ""
   done = 0
@@ -55,7 +59,7 @@ BEGIN {
   }
 
   if (line == "{") {
-    stack[++depth] = pending
+    stack[++depth] = tolower(pending)
     pending = ""
     seen[path_at(depth)] = 1
     print
@@ -68,13 +72,14 @@ BEGIN {
       # Our own values replace whatever the block held.
       tool_block(depth)
       done = 1
-    } else if (p == "InstallConfigStore/Software/Valve/Steam/CompatToolMapping" && !seen[target]) {
+    } else if (p == steam "/compattoolmapping" && !seen[target]) {
       print indent(depth) "\"0\""
       print indent(depth) "{"
       tool_block(depth + 1)
       print indent(depth) "}"
+      seen[target] = 1
       done = 1
-    } else if (p == "InstallConfigStore/Software/Valve/Steam" && !seen[p "/CompatToolMapping"]) {
+    } else if (p == steam && !seen[p "/compattoolmapping"]) {
       print indent(depth) "\"CompatToolMapping\""
       print indent(depth) "{"
       print indent(depth + 1) "\"0\""
@@ -82,6 +87,7 @@ BEGIN {
       tool_block(depth + 2)
       print indent(depth + 1) "}"
       print indent(depth) "}"
+      seen[p "/compattoolmapping"] = seen[target] = 1
       done = 1
     }
     depth--
@@ -90,7 +96,7 @@ BEGIN {
   }
 
   # A leaf inside the target block is dropped: tool_block rewrites the block.
-  if (path_at(depth) == target && line ~ /^"(name|config|priority)"[ \t]/) next
+  if (path_at(depth) == target && tolower(line) ~ /^"(name|config|priority)"[ \t]/) next
 
   print
 }

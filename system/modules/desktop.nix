@@ -73,9 +73,12 @@ in
     };
 
     # Dolphin's FileManager1 daemon is started over D-Bus by "Show in folder"
-    # and never exits; the windows it opens run as their own app units. Stop
-    # it after 15 minutes (124 is timeout's exit code); the next call starts
-    # it again.
+    # and never exits. The folder windows it opens run as their own app units
+    # and stay open. Stop it 15 minutes after it started (a fixed deadline, not
+    # an idle timer; 124 is timeout's exit code); the next call starts it
+    # again. A Properties dialog requested over FileManager1
+    # (ShowItemProperties) runs inside the daemon and closes at that mark;
+    # nothing here uses that call, as apps open Properties themselves.
     "plasma-dolphin.service" = {
       overrideStrategy = "asDropin";
       text = ''

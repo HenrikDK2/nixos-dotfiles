@@ -50,8 +50,9 @@ in
   systemd.user.services.steam-set-default-proton = {
     Unit = {
       Description = "Set Steam's default compatibility tool";
-      # Steam is started by its XDG autostart entry.
-      Before = [ "xdg-desktop-autostart.target" ];
+      # Steam is started by its XDG autostart entry (absent on laptops on
+      # battery, where Before= on it is a no-op).
+      Before = [ "app-steam@autostart.service" "xdg-desktop-autostart.target" ];
     };
     Service = {
       Type = "oneshot";
