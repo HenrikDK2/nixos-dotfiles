@@ -30,15 +30,15 @@ latency.protonLowLatency.vrr = true;
 | `protonLowLatency.vrr` | off | **Turn on if the monitor has Adaptive Sync** (and it is on in System Settings → Display; "Automatic" is enough). The fork then paces to the display's refresh cycle and caps 5% below the refresh rate, so frames never wait for V-Sync: the lowest-latency smooth setup. On a fixed refresh rate the cap makes motion uneven, so it is off by default. |
 | `mglruMinTtl.enable` / `.ms` | on / 1000 | Working-set protection above. |
 | `globalImmediatePresent` | on (unchanged) | `MESA_VK_WSI_PRESENT_MODE=immediate` for every Vulkan app. Only the active fullscreen window can tear in KWin, so windowed apps gain nothing; they lose V-Sync throttling (uncapped rendering, heat) and in-game V-Sync toggles stop working. Games already use immediate mode when V-Sync is off in their own settings, so turning this off keeps tearing in games. |
-| `threadIrqs` | on (unchanged) | `threadirqs` kernel parameter. On its own it adds a thread wake-up per interrupt; it is what makes `xhciIrqPriority` possible. |
-| `xhciIrqPriority.enable` / `.priority` | off / 80 | USB controller interrupt threads at SCHED_FIFO 80, above the other interrupt threads (50), set by `xhci-irq-priority.service` (check with `ps -eLo rtprio,comm \| grep xhci`). Turning it off puts them back at 50. Microseconds at most; no published measurement. |
+| `threadIrqs` | follows `xhciIrqPriority` (off) | `threadirqs` kernel parameter. On its own it only adds a thread wake-up and two context switches per interrupt (8,000/s with an 8 kHz mouse); its one use is making `xhciIrqPriority` possible, so it is on exactly when that is. |
+| `xhciIrqPriority.enable` / `.priority` | off / 80 | USB controller interrupt threads at SCHED_FIFO 80, above the other interrupt threads (50), set by `xhci-irq-priority.service` (check with `ps -eLo rtprio,comm \| grep xhci`). Turning it on also turns on `threadIrqs`, so it takes effect after the next reboot; turning it off puts them back at 50 at once and drops threadirqs at the next boot. Microseconds at most; no published measurement. |
 | `scx.enable` / `.scheduler` / `.mode` | off / `scx_lavd` / `Gaming` | sched_ext CPU scheduler via scx_loader. Unknown benefit on a desktop. GameBoost's render-thread slice is skipped under it, and its cgroup weight boost depends on the scheduler. |
 | `inputUsbPowerOn` | off | Never autosuspend the mouse receiver, wired mouse and Wooting keyboards. Only matters if something turned autosuspend on (`cat /sys/bus/usb/devices/*/power/control`). Applies when a device is plugged in: replug or reboot after switching. |
 | `pipewireLowLatency` | off | PipeWire quantum 256 (apps may go to 64) at 48 kHz: lower audio latency, more risk of crackling. |
 
 Not changed, on purpose:
 
-- **CPU governor and power-profiles-daemon.** On amd-pstate (active), power-profiles-daemon writes both the governor and EPP from its profile, and powerdevil selects "performance" on AC at login. So the `performance` governor setting is redundant on the desktop rather than conflicting.
+- **CPU governor and power-profiles-daemon.** On amd-pstate (active), power-profiles-daemon writes both the governor and EPP from its profile, and powerdevil selects "performance" on AC at login. So the `performance` governor that `cpu-governor.service` sets at boot on the desktop is redundant rather than conflicting.
 - **Polling rate.** It is a device setting. Above about 2 kHz the gain is at most ~0.4 ms, and some games stutter at 8 kHz. `usbhid.mousepoll` does nothing on xHCI.
 
 ## Checking that it works
@@ -65,7 +65,7 @@ To compare a switch on and off, keep the game, scene and settings the same, run 
 | Polling rate | `evhz` |
 | Input to screen | [click2photon](https://github.com/marconett/click2photon) or a slow-motion camera |
 
-To undo a change: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the boot menu. `threadIrqs` and `inputUsbPowerOn` only change at the next boot (or replug); the rest apply and undo on switch.
+To undo a change: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the boot menu. `threadIrqs` (and with it, turning `xhciIrqPriority` on) and `inputUsbPowerOn` only change at the next boot (or replug); the rest apply and undo on switch.
 
 ## Considered and left out
 

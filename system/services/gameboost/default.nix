@@ -35,6 +35,8 @@ let
       install -m755 gameboostd gameboost-hold gameboost-pmqos \
         scripts/main.sh scripts/start.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
+      # Sourced by the hook scripts, or run through python3: not executables.
+      install -m644 scripts/session.sh scripts/pageout.py "$out/libexec/gameboost/"
 
       runHook postInstall
     '';
@@ -139,6 +141,7 @@ in
       systemd     # loginctl
       util-linux  # renice, ionice, setpriv
       libnotify   # notify-send
+      python3     # pageout.py (process_madvise through ctypes)
     ];
 
     # Tells start.sh and exit.sh whether gameboost-pmqos exists.

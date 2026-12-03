@@ -43,10 +43,9 @@ let
     '';
   };
 
-  # The intervals are a little under the nominal ones, so the timers'
-  # random delays never push a run back by a whole extra day.
+  # A little under a week, so the timers' random delays never push a run
+  # back by a whole extra day.
   week = 6 * 86400 + 12 * 3600;
-  day = 23 * 3600;
 
   # "+": run as root even for units with User= or a read-only filesystem.
   gameCheck = "+${lib.getExe gate} game";
@@ -89,6 +88,6 @@ in
     }
     (gated "nix-gc" week)
     (lib.mkIf config.services.fstrim.enable (gated "fstrim" week))
-    (lib.mkIf config.services.fwupd.enable (gated "fwupd-refresh" day))
+    (lib.mkIf config.services.fwupd.enable (gated "fwupd-refresh" week))
   ];
 }

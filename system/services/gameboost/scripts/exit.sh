@@ -4,6 +4,14 @@
 STATE=/run/gameboost/state
 # CUPS units start.sh stopped for the game.
 CUPS_STOPPED=/run/gameboost/cups
+# start.sh froze background.slice.
+FROZEN=/run/gameboost/frozen
+# The user and the desktop parts start.sh unloaded.
+DESKTOP=/run/gameboost/desktop
+
+# as_user, shared by the hook scripts.
+# shellcheck source=session.sh
+. "${BASH_SOURCE[0]%/*}/session.sh"
 
 HAVE_STATE=0
 SAVED_FILES=()
@@ -45,7 +53,7 @@ set_cpu_governor() {
     [[ ${GAMEBOOST_PMQOS-} == 1 ]] &&
         systemctl stop --no-block gameboost-pmqos.service 2>/dev/null
 
-    restore_saved '@(*cpufreq*|*intel_pstate*|*amd_x3d_mode*|*cpu.weight*)' && return
+    restore_saved '@(*cpufreq*|*intel_pstate*|*amd_x3d_mode*|*cpu.weight*|*cpu.idle*)' && return
 
     # power-profiles-daemon owns the governor and EPP: don't fight it.
     systemctl is-active --quiet power-profiles-daemon.service && return
@@ -134,14 +142,19 @@ restore_sata_power_management() {
 }
 
 restore_nvme_power_management() {
-    local nvme_dev
+    local f def
 
-    restore_saved '/sys/block/nvme*' && return
+    # /sys/block/nvme*: entries saved by an older start.sh.
+    restore_saved '@(/sys/class/nvme/*|/sys/block/nvme*)' && return
 
-    for nvme_dev in /sys/block/nvme*/device; do
-        [ -d "$nvme_dev/power" ] || continue
-        echo 1000 > "$nvme_dev/power/autosuspend_delay_ms" 2>/dev/null
-        echo auto > "$nvme_dev/power/control" 2>/dev/null
+    # Fallback without state file: the boot-time tolerance, which turns APST
+    # back on.
+    read -r def 2>/dev/null < /sys/module/nvme_core/parameters/default_ps_max_latency_us || return 0
+    [[ $def == +([0-9]) ]] || return 0
+    # Capped as the kernel does at boot (the file takes an s32).
+    ((${#def} > 10 || def > 2147483647)) && def=2147483647
+    for f in /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us; do
+        echo "$def" > "$f" 2>/dev/null
     done
 }
 
@@ -164,6 +177,35 @@ start_cups() {
     mapfile -t units < "$CUPS_STOPPED"
     rm -f "$CUPS_STOPPED"
     ((${#units[@]})) && systemctl start --no-block "${units[@]}" 2>/dev/null
+}
+
+# Thaw the maintenance start.sh froze, before a deferred upgrade starts into
+# the slice.
+thaw_maintenance() {
+    [ -f "$FROZEN" ] || return 0
+    rm -f "$FROZEN"
+    systemctl thaw background.slice 2>/dev/null
+}
+
+# Load again exactly the KWin effects and kded modules start.sh unloaded. If
+# the session is gone, the calls fail, which is harmless: the next login
+# loads everything anyway.
+restore_desktop() {
+    local uid gid kind name
+    # Waits for a trim_desktop that is still running (see start.sh).
+    exec 8> "$DESKTOP.lock"
+    flock 8
+    [ -f "$DESKTOP" ] || return 0
+    {
+        read -r uid gid
+        while read -r kind name; do
+            case $kind in
+                effect) as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$name" ;;
+                kded) as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadModule s "$name" ;;
+            esac >/dev/null 2>&1
+        done
+    } < "$DESKTOP"
+    rm -f "$DESKTOP"
 }
 
 # An auto-upgrade that came due while the game ran (auto-update/main.sh
@@ -194,8 +236,11 @@ main() {
 
     rm -f "$STATE"
 
+    thaw_maintenance
     start_cups
     resume_deferred_upgrade
+    # Last, so a slow session bus delays nothing else.
+    restore_desktop
 }
 
 main "$@"

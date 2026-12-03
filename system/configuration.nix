@@ -43,8 +43,20 @@
   # idle-priority slice so it only uses CPU that the desktop are not using.
   systemd.slices.background = {
     description = "Idle-priority background maintenance";
-    sliceConfig.CPUWeight = "idle";
+    sliceConfig = {
+      CPUWeight = "idle";
+      # Reclaim within the slice first instead of evicting the desktop's and
+      # Steam's page cache. Throttles, never kills. Counts anonymous memory
+      # too, so it is an absolute size that an evaluation (1.5-3 GB) still
+      # fits in on any machine; a percentage would throttle it on 8 GB.
+      MemoryHigh = "4G";
+    };
   };
+
+  # Builds started by hand (nix build, nix shell) don't compete with the
+  # desktop or a game either. The I/O class only matters on SATA disks.
+  nix.daemonCPUSchedPolicy = "batch";
+  nix.daemonIOSchedClass = "idle";
 
   systemd.services.nix-gc.serviceConfig = {
     Slice = "background.slice";
@@ -68,6 +80,13 @@
     RandomizedDelaySec = "1h";
   };
   systemd.services.logrotate-checkconf.enable = false;
+
+  # A smaller journal maps less memory in journald and keeps journalctl fast.
+  services.journald.settings.Journal = {
+    SystemMaxUse = "256M";
+    SystemMaxFileSize = "32M";
+    MaxRetentionSec = "1month";
+  };
 
   system.stateVersion = "26.11";
 }

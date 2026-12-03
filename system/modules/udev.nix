@@ -17,8 +17,9 @@
       # SATA Active Link Power Management
       ACTION=="add", SUBSYSTEM=="scsi_host", KERNEL=="host*", ATTR{link_power_management_policy}=="*", ATTR{link_power_management_policy}="max_performance"
 
-      # Prevent HDD standby and head parking
-      ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTRS{id/bus}=="ata", RUN+="${pkgs.hdparm}/bin/hdparm -B 254 -S 0 /dev/%k"
+      # Prevent HDD standby and head parking. Once when the disk appears:
+      # change events (e.g. partition rescans) don't need another hdparm fork.
+      ACTION=="add", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTRS{id/bus}=="ata", RUN+="${pkgs.hdparm}/bin/hdparm -B 254 -S 0 /dev/%k"
     ''
   ++ [
     # 2. STORAGE SCHEDULERS

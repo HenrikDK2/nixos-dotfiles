@@ -3,6 +3,10 @@
 let
   addonUrl = name:
     "https://addons.mozilla.org/firefox/downloads/latest/${name}/latest.xpi";
+
+  # RX 6000 and newer decode AV1 in hardware. Set to false on GPUs without
+  # AV1 decode (RX 5000, Vega, Raven/Renoir APUs; check for AV1 in `vainfo`).
+  gpuDecodesAv1 = true;
 in
 {
   programs.firefox = {
@@ -95,6 +99,41 @@ in
         # Write the session (open tabs) at most once a minute instead of every
         # 15 s; a crash can lose up to a minute of tab changes.
         "browser.sessionstore.interval" = 60000;
+
+        # Fewer content processes: 1 spare instead of 3, no preloaded new tab,
+        # and one process per site instead of up to 4 (Fission stays on). A
+        # tab for a new site opens a little slower, and a hung tab can stall
+        # its site's other tabs.
+        "dom.ipc.processPrelaunch.fission.number" = 1;
+        "browser.newtab.preload" = false;
+        "dom.ipc.processCount.webIsolated" = 1;
+        "dom.ipc.processCount" = 4;
+
+        # Unload tabs when MemAvailable drops below 10% (off on Linux
+        # upstream), typically during a game; better than swapping them to zram.
+        "browser.tabs.unloadOnLowMemory" = true;
+        "browser.low_commit_space_threshold_percent" = 10;
+
+        # Keep 2 pages in the back/forward cache; older ones reload.
+        "browser.sessionhistory.max_total_viewers" = 2;
+
+        # No speculative work: link prefetch, DNS prefetch, and connections
+        # opened on hover or while typing in the address bar.
+        "network.prefetch-next" = false;
+        "network.dns.disablePrefetch" = true;
+        "network.http.speculative-parallel-limit" = 0;
+        "browser.urlbar.speculativeConnect.enabled" = false;
+        "browser.places.speculativeConnect.enabled" = false;
+
+        # Nothing to fetch for the new-tab weather widget or region lookups.
+        "browser.newtabpage.activity-stream.feeds.weatherfeed" = false;
+        "browser.newtabpage.activity-stream.showWeather" = false;
+        "browser.region.update.enabled" = false;
+
+        # Without hardware AV1 decode, sites like YouTube send AV1 anyway and
+        # it is decoded on the CPU; turning AV1 off makes them send VP9 or
+        # H.264, which the GPU decodes.
+        "media.av1.enabled" = lib.mkIf (!gpuDecodesAv1) false;
       };
     };
   };

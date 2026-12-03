@@ -24,7 +24,7 @@ let
       )
       (builtins.attrNames files);
 
-  # Same test as is_laptop in the GameBoost and system-tuning scripts: a
+  # Same test as is_laptop in the GameBoost scripts: a
   # battery under <root>/sys/class/power_supply means a laptop.
   hasBattery = root:
     builtins.any
