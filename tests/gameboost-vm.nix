@@ -104,9 +104,10 @@ pkgs.testers.runNixOSTest {
 
     def hold_desktop_lock(seconds):
         # A desktop record makes exit.sh wait for the lock in restore_desktop.
+        # Detached from the command's output, which the driver waits for.
         machine.succeed(
             "printf '1000 100\\n' > /run/gameboost/desktop; "
-            f"(flock /run/gameboost/desktop.lock sleep {seconds} &) ; sleep 0.5"
+            f"(flock /run/gameboost/desktop.lock sleep {seconds} </dev/null >/dev/null 2>&1 &) ; sleep 0.5"
         )
 
     machine.wait_for_unit("multi-user.target")
@@ -242,7 +243,8 @@ pkgs.testers.runNixOSTest {
         machine.succeed("systemctl is-active cups.socket")
         machine.fail("test -e /run/gameboost/running.flag")
         machine.succeed(f"kill {game_pid()}")
-        machine.succeed("pkill -f 'flock /run/gameboost/desktop.lock' || true")
+        machine.wait_until_fails(f"pgrep -xf '{game} 600'", timeout=30)
+        machine.succeed("pkill -f '[f]lock /run/gameboost/desktop[.]lock' || true")
 
     with subtest("settings left by an earlier run are restored at start"):
         machine.succeed(
