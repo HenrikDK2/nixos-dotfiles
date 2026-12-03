@@ -1,6 +1,12 @@
 { pkgs, ... }:
 
 {
+  imports = [
+    ./steam.nix
+    ./faugus.nix
+    ./ffxi_backup
+  ];
+
   home.packages = with pkgs; [
     gamescope
     proton-cachyos-x86_64-v3

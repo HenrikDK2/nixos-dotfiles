@@ -1,6 +1,8 @@
 { ... }:
 
 {
+  imports = [ ./tidal-hifi.nix ];
+
   programs.mpv = {
     enable = true;
 

@@ -15,17 +15,23 @@
     };
   };
 
-  outputs = inputs@{ self, nixpkgs, nixos-x86-64-v3-repo, home-manager, ... }:
+  outputs = inputs@{ nixpkgs, nixos-x86-64-v3-repo, home-manager, plasma-manager, ... }:
     let
       lib = nixpkgs.lib;
       helpers = import ./lib { inherit lib; };
+
+      # Every module under modules/, split into NixOS and Home Manager ones.
+      # Each module switches itself on from the dotfiles.* options, so all of
+      # them are always imported.
+      modules = helpers.importModules ./modules;
     in
     {
-      nixosConfigurations.nixos = nixpkgs.lib.nixosSystem {
+      nixosConfigurations.nixos = lib.nixosSystem {
         specialArgs = { inherit inputs helpers; };
 
         modules = [
-          ./system/configuration.nix
+          /etc/nixos/hardware-configuration.nix
+          { dotfiles = import ./settings.nix; }
           nixos-x86-64-v3-repo.nixosModules.default
           home-manager.nixosModules.home-manager
           {
@@ -34,9 +40,13 @@
               useUserPackages = true;
               backupFileExtension = "backup";
               extraSpecialArgs = { inherit inputs helpers; };
+
+              # Loaded for every user so its options always exist; it does
+              # nothing unless programs.plasma.enable is set.
+              sharedModules = [ plasma-manager.homeModules.plasma-manager ] ++ modules.home;
             };
           }
-        ];
+        ] ++ modules.system;
       };
     };
 }

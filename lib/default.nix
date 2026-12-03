@@ -1,40 +1,78 @@
-
 { lib }:
 
 let
-  importAll = dir:
+  # Collects the modules under `dir`, split by the layer they belong to:
+  #   { system = [ NixOS modules ]; home = [ Home Manager modules ]; }
+  # - A directory with a default.nix contributes only that file; it imports
+  #   its own siblings.
+  # - files/ folders and dot folders hold data, not modules, and are skipped.
+  # - A path with a `home` folder in it, or a file named home.nix, is a Home
+  #   Manager module. Everything else is a NixOS module.
+  importModules = root:
     let
-      files = builtins.readDir dir;
-    in
-    lib.concatMap
-      (name:
+      collect = dir: segments:
         let
-          path = dir + "/${name}";
-          type = files.${name};
+          entries = builtins.readDir dir;
+          isHome = lib.elem "home" segments;
         in
-        if type == "directory" then
-          importAll path
-        else if
-          type == "regular"
-          && builtins.match ".*\\.nix" name != null
-        then
-          [ path ]
+        if entries ? "default.nix" && segments != [ ] then
+          [ { path = dir + "/default.nix"; home = isHome; } ]
         else
-          [ ]
-      )
-      (builtins.attrNames files);
+          lib.concatMap
+            (name:
+              let
+                type = entries.${name};
+                path = dir + "/${name}";
+              in
+              if type == "directory" then
+                if name == "files" || lib.hasPrefix "." name then [ ]
+                else collect path (segments ++ [ name ])
+              else if type == "regular" && lib.hasSuffix ".nix" name then
+                [ { inherit path; home = isHome || name == "home.nix"; } ]
+              else
+                [ ])
+            (builtins.attrNames entries);
 
-  # Same test as is_laptop in the GameBoost scripts: a
-  # battery under <root>/sys/class/power_supply means a laptop.
+      found = collect root [ ];
+    in
+    {
+      system = map (m: m.path) (lib.filter (m: !m.home) found);
+      home = map (m: m.path) (lib.filter (m: m.home) found);
+    };
+
+  # Same test as is_laptop in the GameBoost scripts: a battery under
+  # /sys/class/power_supply means a laptop.
   hasBattery = root:
     builtins.any
       (bat: builtins.pathExists "${root}/sys/class/power_supply/${bat}")
       [ "BAT0" "BAT1" ];
 
+  # GPU vendors, from the kernel drivers that have a PCI device bound. Nix
+  # can't read sysfs attribute files (readFile stops with "unexpected
+  # end-of-file"), but it can list directories. Only sees drivers that are
+  # loaded, which a stock NixOS kernel does for every GPU (nouveau for
+  # NVIDIA until the proprietary driver is set up).
+  gpuDrivers = {
+    amd = [ "amdgpu" "radeon" ];
+    nvidia = [ "nvidia" "nouveau" ];
+    intel = [ "i915" "xe" ];
+  };
+
+  driverBound = root: driver:
+    let dir = "${root}/sys/bus/pci/drivers/${driver}"; in
+    builtins.pathExists dir
+    && builtins.any (lib.hasPrefix "0000:") (builtins.attrNames (builtins.readDir dir));
+
+  detectGpu = root:
+    lib.filter
+      (vendor: builtins.any (driverBound root) gpuDrivers.${vendor})
+      (builtins.attrNames gpuDrivers);
+
   # Checked on the machine being built (builds run with --impure). Pure
-  # evaluation can't read /sys, so it reports a desktop.
+  # evaluation can't read /sys, so it reports a desktop without a GPU.
   isLaptop = !lib.inPureEvalMode && hasBattery "";
+  gpu = if lib.inPureEvalMode then [ ] else detectGpu "";
 in
 {
-  inherit importAll hasBattery isLaptop;
+  inherit importModules hasBattery isLaptop gpu;
 }

@@ -1,13 +1,6 @@
-{ inputs, helpers, lib, ... }:
+{ lib, ... }:
 
 {
-  imports = lib.flatten [
-    /etc/nixos/hardware-configuration.nix
-    (helpers.importAll ../home/users)
-    (helpers.importAll ./services)
-    (helpers.importAll ./modules)
-  ];
-
   nixpkgs.config.allowUnfree = true;
 
   nix.settings = {
