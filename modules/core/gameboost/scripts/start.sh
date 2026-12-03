@@ -1,0 +1,641 @@
+#!/bin/bash
+
+# Original values, restored by exit.sh.
+STATE=/run/gameboost/state
+# CUPS units stopped for the game, for exit.sh.
+CUPS_STOPPED=/run/gameboost/cups
+# Marks background.slice as frozen by GameBoost, for exit.sh.
+FROZEN=/run/gameboost/frozen
+# The user and the desktop parts unloaded for the game, for exit.sh.
+DESKTOP=/run/gameboost/desktop
+FLAG=/run/gameboost/running.flag
+
+# as_user, shared by the hook scripts.
+# shellcheck source=session.sh
+. "${BASH_SOURCE[0]%/*}/session.sh"
+
+# Files whose original value is already in $STATE. Seeded from an existing
+# $STATE so originals left by an interrupted run are never overwritten.
+declare -A SAVED=()
+
+load_saved() {
+    local f _
+    [ -f "$STATE" ] || return 0
+    while IFS='=' read -r f _; do
+        [ -n "$f" ] && SAVED[$f]=1   # empty subscript would abort main
+    done < "$STATE"
+}
+
+# is_saved FILE: true if FILE's original is in $STATE. If $STATE was removed
+# meanwhile (exit.sh of a previous game), nothing counts as saved any more.
+is_saved() {
+    [ -f "$STATE" ] || SAVED=()
+    [[ -n ${SAVED[$1]+x} ]]
+}
+
+# save_original FILE VALUE: record FILE's original VALUE once.
+save_original() {
+    is_saved "$1" && return 0
+    printf '%s=%s\n' "$1" "$2" >> "$STATE"
+    SAVED[$1]=1
+}
+
+# set_saved FILE VALUE: save FILE's original once, then write VALUE.
+# Returns 1 if FILE isn't writable.
+set_saved() {
+    local cur
+    [ -w "$1" ] || return 1
+
+    if ! is_saved "$1"; then
+        read -r cur < "$1" 2>/dev/null
+        if [[ $cur == *\[*\]* ]]; then
+            cur=${cur#*\[}
+            cur=${cur%%\]*}
+        fi
+        save_original "$1" "$cur"
+    fi
+
+    echo "$2" > "$1" 2>/dev/null
+}
+
+is_laptop() {
+    [ -d /sys/class/power_supply/BAT0 ] || [ -d /sys/class/power_supply/BAT1 ]
+}
+
+# on_ac: true when running on external power (systemd's own check, which
+# also understands USB-C supplies). Unknown counts as AC.
+on_ac() {
+    systemd-ac-power 2>/dev/null
+    (($? != 1))
+}
+
+# ppd_drives_cpu: power-profiles-daemon is running and drives the CPU itself
+# (amd-pstate in active mode, or intel_pstate). Its "performance" profile then
+# sets the governor, EPP and boost, so GameBoost holds that profile instead of
+# writing the same files behind PPD's back.
+ppd_drives_cpu() {
+    local driver status
+    systemctl is-active --quiet power-profiles-daemon.service || return 1
+    # stderr is redirected outside $(): bash runs a $() holding one command
+    # without redirections by exec, with no second fork.
+    { driver=$(busctl --system get-property org.freedesktop.UPower.PowerProfiles \
+        /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles \
+        CpuDriver); } 2>/dev/null || return 1
+    case $driver in
+        's "intel_pstate"') return 0 ;;
+        's "amd_pstate"')
+            # PPD only drives amd-pstate in active (EPP) mode.
+            read -r status 2>/dev/null < /sys/devices/system/cpu/amd_pstate/status
+            [[ $status == active ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+set_cpu_performance() {
+    local cpu f
+
+    # The hold is released by exit.sh, or by PPD itself if the helper dies.
+    # A refused hold (or no PPD) falls back to writing sysfs directly.
+    if ! { ppd_drives_cpu && systemctl start gameboost-hold.service 2>/dev/null; }; then
+        # Boost: acpi-cpufreq (global), amd-pstate (per CPU), intel_pstate.
+        for f in /sys/devices/system/cpu/cpufreq/boost /sys/devices/system/cpu/cpu*/cpufreq/boost; do
+            set_saved "$f" 1
+        done
+        set_saved /sys/devices/system/cpu/intel_pstate/no_turbo 0
+
+        for cpu in /sys/devices/system/cpu/cpu*/cpufreq; do
+            # EPP first: amd-pstate rejects EPP writes under "performance".
+            set_saved "$cpu/energy_performance_preference" performance
+            set_saved "$cpu/scaling_governor" performance
+        done
+    fi
+
+    # Dual-CCD X3D: prefer the V-Cache CCD (BIOS CPPC = "Driver"). PPD does
+    # not touch this.
+    for f in /sys/bus/platform/drivers/amd_x3d_vcache/*/amd_x3d_mode; do
+        set_saved "$f" cache
+    done
+}
+
+# Keep idle cores out of deep C-states for the game (gameboost-pmqos, see
+# latency.gamePmQos). --no-block: nothing here depends on it, and the hold
+# ends when the unit stops or the helper dies.
+hold_wakeup_latency() {
+    [[ ${GAMEBOOST_PMQOS-} == 1 ]] || return 0
+    systemctl start --no-block gameboost-pmqos.service 2>/dev/null
+}
+
+# try_write FILE VALUE: write VALUE to a sysfs file; fails if the kernel
+# rejects it.
+try_write() {
+    echo "$2" > "$1" 2>/dev/null
+}
+
+# profile_indices FILE: set idx to the first field of the first line naming
+# 3D_FULL_SCREEN and cur to that of the first line containing '*' (the active
+# profile).
+profile_indices() {
+    local line
+    idx= cur=
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ -z $idx && $line == *3D_FULL_SCREEN* ]] && read -r idx _ <<< "$line"
+        [[ -z $cur && $line == *\** ]] && read -r cur _ <<< "$line"
+        [[ -n $idx && -n $cur ]] && break
+    done 2>/dev/null < "$1"
+}
+
+# Force performance mode on all GPUs (VGA, 3D, display controllers)
+set_gpu_performance() {
+    local gpu class prof idx cur
+
+    for gpu in /sys/bus/pci/devices/*; do
+        read -r class 2>/dev/null < "$gpu/class" || continue
+        case $class in 0x0300* | 0x0302* | 0x0380*) ;; *) continue ;; esac
+
+        set_saved "$gpu/power/control" on
+
+        # AMD: 3D_FULL_SCREEN by name; save the active (*) row's index.
+        prof=$gpu/pp_power_profile_mode
+        [ -w "$prof" ] || continue
+        profile_indices "$prof"
+        [ -n "$idx" ] || continue
+
+        # swsmu GPUs (Navi/RDNA dGPUs, Renoir, Van Gogh) accept a profile in
+        # "auto", which keeps the driver's own workload switching; "manual"
+        # would turn that off. powerplay GPUs (Polaris/Tonga/Fiji, Vega10/20,
+        # Raven/Picasso APUs) reject it unless the level is "manual", so fall
+        # back to that only when the first write fails. The original is saved
+        # before any write, so an interrupted start.sh never leaves a profile
+        # that exit.sh cannot undo.
+        [ -n "$cur" ] && save_original "$prof" "$cur"
+        try_write "$prof" "$idx" && continue
+        set_saved "$gpu/power_dpm_force_performance_level" manual || continue
+        # Record the profile again after the level: exit.sh restores newest
+        # first, so it puts the profile back while the level is still manual.
+        [ -n "$cur" ] && printf '%s=%s\n' "$prof" "$cur" >> "$STATE"
+        try_write "$prof" "$idx"
+    done
+}
+
+disable_sata_power_management() {
+    local host
+    for host in /sys/class/scsi_host/host*/link_power_management_policy; do
+        set_saved "$host" max_performance
+    done
+}
+
+# Turn off APST (the drive's own idle power states), so the game's first read
+# after a pause doesn't wait for the drive to wake (its exit latency, up to
+# tens of ms). The kernel builds the APST table from each controller's latency
+# tolerance and turns APST off at 0. The file exists only on drives with APST.
+disable_nvme_power_management() {
+    local f
+    for f in /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us; do
+        set_saved "$f" 0
+    done
+}
+
+disable_pcie_power_management() {
+    local pci
+    for pci in /sys/bus/pci/devices/*/power/control; do
+        set_saved "$pci" on
+    done
+    set_saved /sys/module/pcie_aspm/parameters/policy performance
+}
+
+# tree_pids ROOT...: ROOT and every live descendant, in TREE. A game is often
+# forked well after detection by a process that is not itself a match (Steam's
+# pv-adverb/srt-bwrap, Proton's python script), and nice is only inherited at
+# fork, so boosting just the matched PIDs can miss the game entirely.
+# ppid map from /proc/PID/stat; comm may contain spaces, ')' or newlines, so
+# the whole file is read and the fields are parsed after the last ') '.
+# This loop covers every process, several times per game: it uses expansions
+# that are linear in the line length and no here-strings (which bash reads one
+# byte per syscall), and redirects stderr once.
+tree_pids() {
+    local stat line head rest pid ppid i
+    local -A kids=()
+    TREE=()
+
+    for stat in /proc/[0-9]*/stat; do
+        # read returns 1 at EOF (no NUL in the file); line is still filled.
+        read -r -d '' line < "$stat"
+        head=${line%") "*}       # up to the last ') '
+        rest=${line#"$head") }   # after it; the whole line if none
+        ppid=${rest#* }          # "STATE PPID ..."
+        ppid=${ppid%% *}
+        [[ $ppid == +([0-9]) ]] || continue   # gone while reading (a glob: =~ compiles its regex every time)
+        pid=${stat#/proc/}
+        kids[$ppid]+=" ${pid%/stat}"
+    done 2>/dev/null
+
+    for pid; do [ -d "/proc/$pid" ] && TREE+=("$pid"); done
+    for ((i = 0; i < ${#TREE[@]}; i++)); do
+        for pid in ${kids[${TREE[i]}]}; do TREE+=("$pid"); done
+    done
+}
+
+# cgroups already handled (weight set, or warned once that it can't be).
+declare -A CG_DONE=()
+
+# wine_sets_nice PID: true for a Wine process that can set its own thread
+# priorities. wineserver maps Windows thread priorities to absolute nice
+# values when RLIMIT_NICE lets it (the session grants nice -11, rlimit 31, in
+# default.nix), and that overrides any blanket renice. Such processes get only
+# the I/O and cgroup boost; everything else keeps nice -11.
+wine_sets_nice() {
+    local argv0 line soft
+    read -r -d '' argv0 2>/dev/null < "/proc/$1/cmdline"
+    case $argv0 in
+        [A-Za-z]:[\\/]* | wine | wine64 | */wine | */wine64 | *wine-preloader | *wine64-preloader) ;;
+        *) return 1 ;;
+    esac
+    while IFS= read -r line; do
+        if [[ $line == "Max nice priority"* ]]; then
+            [[ $line =~ ^Max\ nice\ priority\ +([^ ]*) ]]
+            soft=${BASH_REMATCH[1]}
+            [[ $soft == unlimited ]] || ((soft > 20))
+            return
+        fi
+    done 2>/dev/null < "/proc/$1/limits"
+    return 1
+}
+
+set_process_priority() {
+    local pid t cg line comm tids=() io_only=()
+    local -A seen=()
+
+    for pid; do
+        [[ -n ${seen[$pid]+x} ]] && continue
+        seen[$pid]=1
+        [ -d "/proc/$pid/task" ] || continue
+
+        # wineserver sets its own priority.
+        read -r comm 2>/dev/null < "/proc/$pid/comm"
+        [[ $comm == wineserver ]] && continue
+
+        # Nice is per thread: include every existing thread.
+        if wine_sets_nice "$pid"; then
+            for t in /proc/"$pid"/task/*; do
+                io_only+=("${t##*/}")
+            done
+        else
+            for t in /proc/"$pid"/task/*; do
+                tids+=("${t##*/}")
+            done
+        fi
+
+        # Nice only applies within a cgroup; raise the cgroup's weight.
+        # cgroup v2 entry ("0::/path"); read with builtins, no sed fork.
+        cg=
+        while IFS= read -r line || [ -n "$line" ]; do
+            [[ $line == 0::* ]] && { cg=${line#0::}; break; }
+        done 2>/dev/null < "/proc/$pid/cgroup"
+        # cpu.weight only exists where systemd enabled the cpu controller.
+        if [ -n "$cg" ] && [ -z "${CG_DONE[$cg]+x}" ]; then
+            CG_DONE[$cg]=1
+            set_saved "/sys/fs/cgroup$cg/cpu.weight" 1000 ||
+                echo "gameboost: could not set cpu.weight in $cg (cpu controller off?); CPU weight boost skipped" >&2
+        fi
+    done
+
+    [ ${#tids[@]} -gt 0 ] && renice -n -11 -p "${tids[@]}" >/dev/null 2>&1
+
+    tids+=("${io_only[@]}")
+    [ ${#tids[@]} -gt 0 ] || return
+    ionice -c2 -n0 -p "${tids[@]}" >/dev/null 2>&1 && return
+
+    # ionice stops at the first vanished thread: retry one by one
+    for t in "${tids[@]}"; do
+        ionice -c2 -n0 -p "$t" >/dev/null 2>&1
+    done
+}
+
+# boost_tree ROOT...: priorities for the game PIDs and all their descendants.
+boost_tree() {
+    tree_pids "$@"
+    set_process_priority "${TREE[@]}"
+}
+
+# Short EEVDF slice for the render thread. A thread with a shorter slice than
+# its competitors gets the CPU back sooner when it wakes; in testing, late
+# frames went from 12 to 0 at nice -11. Only one thread may get it: shortening
+# every thread made wake-ups about 9x worse. Picked once, ~30 s in: the
+# busiest SCHED_OTHER thread of the game's processes, preferring known engine
+# render-thread names and skipping known helper threads. Nothing to restore:
+# the thread ends with the game.
+RENDER_SLICE_NS=500000   # default slice is 1.6-3 ms depending on the kernel
+RENDER_SAMPLE_S=3
+RENDER_MIN_BUSY=20       # percent of one CPU over the sample
+
+boost_render_thread() {
+    local pid t tid name line head rest policy run base state d best= best_name= best_d=0 pref= pref_name= pref_d=0
+    local -a f
+    local -A t0=()
+
+    # Not with sched_ext, and only if it is shorter than the default slice.
+    read -r state 2>/dev/null < /sys/kernel/sched_ext/state && [[ $state == enabled ]] && return
+    read -r base 2>/dev/null < /sys/kernel/debug/sched/base_slice_ns &&
+        ((base <= RENDER_SLICE_NS)) && return
+
+    # Threads come and go: read errors are expected, so stderr is
+    # redirected once per loop.
+    for pid; do
+        for t in /proc/"$pid"/task/*; do
+            read -r run _ < "$t/schedstat" && t0[$t]=$run
+        done
+    done 2>/dev/null
+    sleep "$RENDER_SAMPLE_S"
+    [ -f "$FLAG" ] || return
+
+    for t in "${!t0[@]}"; do
+        read -r run _ < "$t/schedstat" || continue
+        read -r name < "$t/comm" || continue
+        case $name in
+            wineserver | dxvk-shader* | dxvk-submit | dxvk-queue | dxvk-frame | vkd3d* | *Worker* | *worker* | TaskGraph* | *Pool*) continue ;;
+        esac
+        # Policy is field 41 of stat; comm may contain spaces, so count
+        # from the last ')' (field 3 onward). Split with set -f (no
+        # globbing); bash would read a here-string one byte per syscall.
+        read -r line < "$t/stat" || continue
+        head=${line%") "*}
+        rest=${line#"$head") }
+        set -f
+        # shellcheck disable=SC2206 # word splitting is the point
+        f=($rest)
+        set +f
+        policy=${f[38]}
+        [[ $policy == 0 ]] || continue
+
+        d=$((run - t0[$t]))
+        case $name in
+            RenderThread* | RHIThread | UnityGfxDevice*)
+                ((d > pref_d)) && { pref=$t pref_name=$name pref_d=$d; } ;;
+        esac
+        ((d > best_d)) && { best=$t best_name=$name best_d=$d; }
+    done 2>/dev/null
+    [ -n "$pref" ] && { best=$pref best_name=$pref_name best_d=$pref_d; }
+
+    ((best_d * 100 >= RENDER_MIN_BUSY * RENDER_SAMPLE_S * 1000000000)) || return
+    tid=${best##*/}
+    [ -d "$best" ] && chrt -o -T "$RENDER_SLICE_NS" -p 0 "$tid" >/dev/null 2>&1 || return
+    echo 1 > "/proc/$tid/timerslack_ns" 2>/dev/null   # minimum timer slack
+    echo "gameboost: render thread $tid ($best_name): slice ${RENDER_SLICE_NS} ns"
+}
+
+# Processes the game starts after detection (Proton starting the .exe, a
+# launcher starting the game) are covered by running the priority step again.
+# Runs in the foreground: gameboostd SIGTERMs start.sh when game mode ends.
+FOLLOW_UP=(10 boost 20 render 27 boost 30 pageout)   # +10 s, +30 s (+3 s sample), +60 s, +90 s
+
+follow_up() {
+    local i
+    for ((i = 0; i < ${#FOLLOW_UP[@]}; i += 2)); do
+        sleep "${FOLLOW_UP[i]}"
+        [ -f "$FLAG" ] || return
+        case ${FOLLOW_UP[i + 1]} in
+            boost) boost_tree "$@" ;;
+            render) tree_pids "$@"; boost_render_thread "${TREE[@]}" ;;
+            pageout) ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; pageout_steam_helper ) & ;;
+        esac
+    done
+}
+
+# Printing waits until the game ends: cupsd idle-exits on its own, but its
+# socket would start it again for the next job. Stop both and let exit.sh
+# start what was running.
+stop_cups() {
+    local unit state states active=()
+    # One query for both: a state line per unit, in order. Active as for
+    # is-active's exit status: active, reloading or refreshing.
+    { states=$(systemctl is-active cups.socket cups.service); } 2>/dev/null
+    states+=$'\n'
+    for unit in cups.socket cups.service; do
+        state=${states%%$'\n'*}
+        states=${states#*$'\n'}
+        case $state in active | reloading | refreshing) active+=("$unit") ;; esac
+    done
+    ((${#active[@]})) || return 0
+    printf '%s\n' "${active[@]}" > "$CUPS_STOPPED"
+    systemctl stop --no-block "${active[@]}"
+}
+
+# The maintenance gate only blocks new runs; an upgrade, GC or optimise that
+# is already running would keep taking cores, memory bandwidth and I/O beside
+# the game. Freeze the whole slice: systemd refuses to freeze single units
+# that are inactive or have a job queued, and units started into a frozen
+# slice start frozen. The freeze reply waits until the cgroup is frozen, so it
+# runs in the background; if the game ended meanwhile (exit.sh's thaw may
+# have come first), thaw again.
+freeze_maintenance() {
+    systemctl is-active --quiet background.slice || return 0
+    : > "$FROZEN"
+    {
+        systemctl freeze background.slice
+        [ -f "$FLAG" ] || systemctl thaw background.slice
+    } 2>/dev/null &
+}
+
+# is_game_cg PATH: PATH (relative to /sys/fs/cgroup) is, or contains, a game
+# cgroup (one boost_tree put in CG_DONE).
+is_game_cg() {
+    local k
+    for k in "${!CG_DONE[@]}"; do [[ $k == "$1" || $k == "$1"/* ]] && return 0; done
+    return 1
+}
+
+# Thunderbird and qBittorrent get only CPU time the game leaves free:
+# cpu.idle makes the cgroup SCHED_IDLE, cpu.weight 1 is the fallback without
+# it. Weight first: the kernel rejects weight writes on an idle cgroup (and
+# exit.sh restores newest first, so idle goes back to 0 before the weight).
+# Matched by cgroup, since the processes are the wrappers' .thunderbird-wr
+# and .qbittorrent-wr. Runs after boost_tree so game cgroups are skipped.
+deprioritize_background() {
+    local cg
+    for cg in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/app-*[tT]hunderbird* \
+              /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/app-*[qQ][bB]ittorrent*; do
+        [ -d "$cg" ] || continue   # an unmatched glob stays literal
+        is_game_cg "${cg#/sys/fs/cgroup}" && continue
+        set_saved "$cg/cpu.weight" 1
+        set_saved "$cg/cpu.idle" 1
+    done
+}
+
+# Move other apps' cold memory into zram while the game loads, instead of the
+# kernel doing it mid-game under pressure. Run in the background at
+# SCHED_IDLE; the compression cost lands on otherwise idle CPU time.
+reclaim_idle_apps() {
+    local cg cur
+    for cg in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/*/; do
+        cg=${cg%/}
+        is_game_cg "${cg#/sys/fs/cgroup}" && continue   # the game and Steam's scope
+        read -r cur 2>/dev/null < "$cg/memory.current" || continue
+        ((cur > 64 * 1024 * 1024)) || continue
+        # 25% of the app's memory; MGLRU picks the coldest pages, and
+        # swappiness=200 makes them anonymous memory (to zram) rather than
+        # the app's code. EAGAIN when it can't reclaim that much is harmless
+        # and not retried.
+        echo "$((cur / 4)) swappiness=200" > "$cg/memory.reclaim" 2>/dev/null
+    done
+}
+
+# Steam games run inside Steam's own cgroup, which reclaim_idle_apps skips as
+# a whole. Its largest idle part is Steam's web helper (library, store,
+# friends; often a few hundred MB): page out just those processes into zram,
+# never the game's. Only when the helper shares a game's cgroup; otherwise the
+# cgroup reclaim covered it. Run from follow_up 90 s in, once the helper has
+# finished the launch UI and the overlay setup, so what goes out stays out;
+# the first overlay open afterwards is a little slower. It runs at SCHED_IDLE
+# and can be starved for a while, so game mode is checked again right before.
+pageout_steam_helper() {
+    local c name pid cg line pids=()
+    [ -f "$FLAG" ] || return 0
+    for c in /proc/[0-9]*/comm; do
+        IFS= read -r name < "$c" || continue
+        [[ $name == steamwebhelper ]] || continue
+        pid=${c#/proc/}
+        pids+=("${pid%/comm}")
+    done 2>/dev/null
+    ((${#pids[@]})) || return 0
+    cg=
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ $line == 0::* ]] && { cg=${line#0::}; break; }
+    done 2>/dev/null < "/proc/${pids[0]}/cgroup"
+    [ -n "$cg" ] && is_game_cg "$cg" || return 0
+    [ -f "$FLAG" ] || return 0
+    python3 -I "${BASH_SOURCE[0]%/*}/pageout.py" "${pids[@]}" >/dev/null 2>&1
+}
+
+# KWin effects that cost during a game: shakecursor checks every pointer
+# motion (thousands per second with a 1-8 kHz mouse), fullscreen animates the
+# game's mode switch, and each scripted effect has its own JS engine.
+TRIM_EFFECTS=(shakecursor fullscreen maximize windowaperture dimscreen startupfeedback)
+
+# trim_plasma UID GID: unload TRIM_EFFECTS and the freespacenotifier kded
+# module (a disk check every minute) in UID's session. Only what was loaded is
+# recorded, so exit.sh loads exactly that and an effect turned off in System
+# Settings stays off. An effect is recorded before it is unloaded, so a call
+# that times out but still happens is restored too (loading a loaded effect
+# is harmless).
+trim_plasma() {
+    local uid=$1 gid=$2 e r
+    for e in "${TRIM_EFFECTS[@]}"; do
+        [ -f "$FLAG" ] || return 0
+        r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s "$e")
+        [[ $r == "b true" ]] || continue
+        echo "effect $e" >> "$DESKTOP"
+        as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$e" >/dev/null 2>&1
+    done
+    [ -f "$FLAG" ] || return 0
+    r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 unloadModule s freespacenotifier)
+    [[ $r == "b true" ]] && echo "kded freespacenotifier" >> "$DESKTOP"
+}
+
+# nixpkgs gives kwin_wayland CAP_SYS_NICE, so KWin raises its own priority;
+# cosmic-comp gets no such wrapper and stays at nice 0 while the game runs at
+# -11. Above the game's, so the compositor is not the one left waiting when
+# the CPU is contended.
+COMPOSITOR_NICE=-15
+
+# nixpkgs wraps cosmic-comp (makeBinaryWrapper), so the running compositor is
+# bin/.cosmic-comp-wrapped and its comm, cut to 15 characters, is
+# .cosmic-comp-wr. exit.sh matches the same two names.
+is_cosmic_comp() {
+    case $1 in cosmic-comp | .cosmic-comp-wr) return 0 ;; *) return 1 ;; esac
+}
+
+# trim_cosmic UID: renice UID's cosmic-comp to COMPOSITOR_NICE, every thread
+# (nice is per thread), recording each process's previous nice value first
+# so exit.sh can put it back. One already at or above COMPOSITOR_NICE is left
+# alone; no cosmic-comp (another session type) is a no-op.
+trim_cosmic() {
+    local c name pid owner line head rest t tids
+    local -a f
+    for c in /proc/[0-9]*/comm; do
+        IFS= read -r name < "$c" || continue
+        is_cosmic_comp "$name" || continue
+        pid=${c#/proc/}
+        pid=${pid%/comm}
+        # The greeter runs its own cosmic-comp as cosmic-greeter.
+        owner=$(stat -c %u "/proc/$pid") || continue
+        ((owner == $1)) || continue
+        # Nice is field 19 of stat, counted from the last ') ' as in
+        # boost_render_thread.
+        read -r line < "/proc/$pid/stat" || continue
+        head=${line%") "*}
+        rest=${line#"$head") }
+        set -f
+        # shellcheck disable=SC2206 # word splitting is the point
+        f=($rest)
+        set +f
+        [[ ${f[16]} == ?(-)+([0-9]) ]] || continue
+        ((f[16] > COMPOSITOR_NICE)) || continue
+        [ -f "$FLAG" ] || return 0
+        echo "nice $pid ${f[16]}" >> "$DESKTOP"
+        tids=()
+        for t in /proc/"$pid"/task/*; do tids+=("${t##*/}"); done
+        renice -n "$COMPOSITOR_NICE" -p "${tids[@]}" >/dev/null
+    done 2>/dev/null
+    return 0
+}
+
+# trim_desktop PID: adjust the session of PID's user for the game, per
+# GAMEBOOST_DESKTOP (trim_plasma, trim_cosmic); $DESKTOP records the user and
+# what was changed, for exit.sh's restore_desktop. A record left by a run
+# whose exit.sh never ran is kept: the desktop is still adjusted, and redoing
+# it would now record the adjusted state as the original. It runs in the
+# background and gameboostd only stops start.sh itself, so it can outlive the
+# game: the lock makes restore_desktop wait for it, and the FLAG checks stop
+# it once game mode has ended.
+trim_desktop() {
+    local uid gid
+    case ${GAMEBOOST_DESKTOP-} in plasma | cosmic) ;; *) return 0 ;; esac
+    exec 8> "$DESKTOP.lock"
+    flock 8
+    [ -f "$FLAG" ] || return 0
+    [ -f "$DESKTOP" ] && return 0
+    read -r uid gid < <(stat -c '%u %g' "/proc/$1" 2>/dev/null) || return 0
+    ((uid >= 1000)) || return 0
+    printf '%s %s\n' "$uid" "$gid" > "$DESKTOP"
+    case $GAMEBOOST_DESKTOP in
+        plasma) trim_plasma "$uid" "$gid" ;;
+        cosmic) trim_cosmic "$uid" ;;
+    esac
+}
+
+main() {
+    [ -d "${STATE%/*}" ] || mkdir -p "${STATE%/*}"
+    # exit.sh restores exactly what is listed here; an empty file means
+    # "nothing was changed", not "start.sh never ran".
+    : >> "$STATE"
+    load_saved
+
+    boost_tree "$@"
+
+    if ! is_laptop; then
+        disable_sata_power_management
+        disable_nvme_power_management
+        disable_pcie_power_management
+    fi
+
+    # Laptops on battery keep their power profile: only the priority boost
+    # applies. Checked once at game start; plugging in or unplugging during
+    # the game is not followed.
+    if ! is_laptop || on_ac; then
+        set_cpu_performance
+        set_gpu_performance
+        hold_wakeup_latency
+    fi
+
+    # After the boost, which never waits for these; anything that can block
+    # runs in the background.
+    stop_cups
+    freeze_maintenance
+    deprioritize_background
+    ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; reclaim_idle_apps ) &
+    trim_desktop "$1" &
+
+    follow_up "$@"
+}
+
+main "$@"
