@@ -34,8 +34,25 @@ fi
 cmd=$(LC_ALL=C; printf '%s' "${cmd//[[:cntrl:]]/?}")
 [[ -n $cmd ]] && echo "  command:  ${cmd:0:200}"
 
-if systemctl is-active --quiet gameboost-hold.service 2>/dev/null; then
+# gameboost-hold's StatusText says what it holds or why it let go. A release
+# counts only if the hold was taken during this game mode: the unit keeps an
+# earlier game's exit status.
+hold_state='' hold_exit='' hold_text='' hold_start=''
+while IFS='=' read -r key value; do
+    case $key in
+        ActiveState) hold_state=$value ;;
+        ExecMainStatus) hold_exit=$value ;;
+        StatusText) hold_text=$value ;;
+        ExecMainStartTimestamp) hold_start=${value#@} ;;
+    esac
+done < <(systemctl show --timestamp=unix -p ActiveState -p ExecMainStatus -p StatusText \
+    -p ExecMainStartTimestamp gameboost-hold.service 2>/dev/null)
+if [[ $hold_state == active ]]; then
     echo "  power:    performance profile held through power-profiles-daemon"
+    [[ -n $hold_text && $hold_text != "holding performance" ]] && echo "            ($hold_text)"
+elif [[ $hold_exit == 3 && $hold_start =~ ^[0-9]+$ && $since =~ ^[0-9]+$ ]] &&
+    ((hold_start >= since)); then
+    echo "  power:    performance hold ${hold_text:-released by a profile change}"
 fi
 if systemctl is-active --quiet gameboost-pmqos.service 2>/dev/null; then
     echo "  cpu idle: deep C-states blocked (PM QoS limit held)"

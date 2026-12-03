@@ -10,15 +10,17 @@
  *
  * Instead of reading every /proc/PID/cmdline on a timer, it subscribes to the
  * kernel's exec events (netlink proc connector) and only looks at processes
- * that just started a new program. While a game runs it unsubscribes and
- * sleeps on a pidfd until the game exits, so it never wakes up during play.
- * A Wine process is re-checked when it renames itself to the game's .exe
- * (rename events are requested only while such a process is pending).
+ * that just started a new program. While a game runs it tracks the game with
+ * a pidfd, and the exec events, read in batches, bring the processes the game
+ * starts later, which it boosts itself (see "During play"). A Wine process is
+ * re-checked when it renames itself to the game's .exe (rename events are
+ * requested only while such a process is pending, never during play).
  *
  * Hooks in SCRIPT_DIR, each in a process group of its own and bounded by a
- * deadline: start.sh PID... when game mode starts (--rebase PID... when
- * another game takes over, --resume after suspend), exit.sh when it ends,
- * notify.sh MESSAGE for both. Game mode ends GRACE_MS after the last game, so
+ * deadline: start.sh PID... when game mode starts, adapt.sh VERB... -- PID...
+ * for changes during the game (follow-ups, another game taking over, memory
+ * pressure, resume, AC changes), exit.sh when it ends, notify.sh MESSAGE for
+ * both. Game mode ends GRACE_MS after the last game, so
  * a launcher handing over to its game is no mode switch, and exit.sh never
  * runs alongside start.sh (states: see "State" below).
  *
@@ -649,6 +651,7 @@ static const char *script_dir, *flag_file = "/run/gameboost/running.flag";
 static int sock = -1, sigfd = -1, pidfd = -1;
 static pid_t current;
 static int state = IDLE, need_scan, want_enter, want_resume, stopping;
+static int track_lost; /* the tracked game was already gone */
 static int64_t grace_until;
 
 static struct {
@@ -737,13 +740,12 @@ static void logwarn(const char *fmt, ...) {
 /* Every hook runs in a process group of its own, so a deadline or the end of
  * game mode reaches the background jobs it started too. Deadlines bound each
  * run; past one the group gets SIGTERM, HOOK_KILL_MS later SIGKILL. */
-enum { H_START, H_REBASE, H_RESUME, H_EXIT, H_NOTIFY, H_STUCK };
-static const char *const hook_name[] = {
-    "start.sh", "start.sh --rebase", "start.sh --resume",
-    "exit.sh",  "notify.sh",         "hook"};
-/* start.sh stays for its follow-ups (the last one at +90 s). */
-static const int hook_ms[] = {120000, 120000, 30000, 8000, 5000, 0};
+enum { H_START, H_ADAPT, H_EXIT, H_NOTIFY, H_STUCK };
+static const char *const hook_name[] = {"start.sh", "adapt.sh", "exit.sh",
+                                        "notify.sh", "hook"};
+static const int hook_ms[] = {30000, 60000, 8000, 5000, 0};
 #define HOOK_MAX 8
+#define ADAPT_LOW 3 /* adapt.sh's status: too little memory to reclaim */
 #define HOOK_KILL_MS 2000
 #define STOP_WAIT_MS 500 /* start.sh: SIGTERM -> SIGKILL -> given up */
 
@@ -755,7 +757,8 @@ static struct {
 static int nhooks;
 
 /* Process groups of start.sh runs of this game mode: their background jobs
- * (freeze, reclaim, desktop trims, pageout) can outlive start.sh itself.
+ * (freeze, reclaim, desktop trims) can outlive the run. adapt.sh starts
+ * none: its leader is all there is to stop.
  * A leader that ended is left a zombie (seen with WNOWAIT) until the groups
  * are stopped, so its PID, the group's number, can't be reused by an
  * unrelated process group in the meantime. */
@@ -805,9 +808,8 @@ static int has_hook(int kind) {
   return 0;
 }
 
-static int is_start_kind(int kind) {
-  return kind == H_START || kind == H_REBASE || kind == H_RESUME;
-}
+/* Runs that change settings during game mode: stopped before exit.sh. */
+static int is_start_kind(int kind) { return kind == H_START || kind == H_ADAPT; }
 
 static void signal_hook(pid_t pid, int sig) {
   if (kill(-pid, sig) && errno == ESRCH) /* not a group (yet): the leader */
@@ -843,7 +845,7 @@ static pid_t spawn(int kind, char *const argv[]) {
   hooks[nhooks].started = now;
   hooks[nhooks].deadline = now + hook_ms[kind];
   ++nhooks;
-  if (is_start_kind(kind)) {
+  if (kind == H_START) {
     if (ngroups == GROUPS_MAX) /* oldest first: its jobs check the flag */
       drop_group(0);
     pinned[ngroups] = 0;
@@ -864,24 +866,23 @@ static void notify(const char *msg) {
     run_script(H_NOTIFY, "notify.sh", msg);
 }
 
-/* start.sh [--rebase] PID... */
-static void run_start(int kind, struct found *f) {
+/* start.sh PID... */
+static void run_start(struct found *f) {
   char path[4096], pids[MAX_FOUND][12];
-  char *argv[MAX_FOUND + 3];
+  char *argv[MAX_FOUND + 2];
   int argc = 0;
   snprintf(path, sizeof path, "%s/start.sh", script_dir);
   argv[argc++] = path;
-  if (kind == H_REBASE)
-    argv[argc++] = "--rebase";
   for (int i = 0; i < f->n; ++i) {
     snprintf(pids[i], sizeof pids[i], "%d", (int)f->pid[i]);
     argv[argc++] = pids[i];
   }
   argv[argc] = NULL;
-  spawn(kind, argv);
+  spawn(H_START, argv);
 }
 
 static void exit_done(void);
+static void adapt_done(int st);
 
 /* Log how a hook ended: only failures, and not the runs we stopped. */
 static int on_reaped(pid_t pid, int st) {
@@ -893,8 +894,11 @@ static int on_reaped(pid_t pid, int st) {
 
   double secs = (double)(now_ms() - hooks[i].started) / 1000;
   const char *name = hook_name[hooks[i].kind];
+  int kind = hooks[i].kind;
   if (hooks[i].quiet)
     ;
+  else if (kind == H_ADAPT && WIFEXITED(st) && WEXITSTATUS(st) == ADAPT_LOW)
+    ; /* not a failure: too little to reclaim */
   else if (WIFEXITED(st) && WEXITSTATUS(st) == 127)
     logwarn("%s exited 127 after %.1f s (exec failed or command not found)",
             name, secs);
@@ -903,8 +907,9 @@ static int on_reaped(pid_t pid, int st) {
   else if (WIFSIGNALED(st))
     logwarn("%s killed by signal %d after %.1f s", name, WTERMSIG(st), secs);
 
-  int kind = hooks[i].kind;
   hooks[i] = hooks[--nhooks];
+  if (kind == H_ADAPT)
+    adapt_done(st);
   return kind == H_EXIT;
 }
 
@@ -978,24 +983,15 @@ static void check_hook_deadlines(void) {
   }
 }
 
-/* Stop the leader of a running start.sh --rebase (another rebase: its
- * follow-ups are for the old processes). Their background jobs go on. The
- * first start.sh and a --resume are left to finish: they apply the system
- * settings, which a rebase doesn't. */
-static void stop_start_leaders(void) {
-  for (int i = 0; i < nhooks; ++i)
-    if (hooks[i].kind == H_REBASE) {
-      hooks[i].quiet = 1;
-      kill(hooks[i].pid, SIGTERM);
-    }
-}
-
-/* The end of game mode: stop every start.sh group of it and wait (bounded)
- * for the runs to end, so exit.sh never runs alongside one. A trim killed
+/* The end of game mode: stop every start.sh and adapt.sh group of it and
+ * wait (bounded) for the runs to end, so exit.sh never runs alongside one. A trim killed
  * midway is restored all the same: its effects are recorded first. */
 static void stop_start_groups(void) {
   for (int g = 0; g < ngroups; ++g)
     kill(-start_groups[g], SIGTERM);
+  for (int i = 0; i < nhooks; ++i)
+    if (hooks[i].kind == H_ADAPT)
+      signal_hook(hooks[i].pid, SIGTERM);
   while (ngroups)
     drop_group(ngroups - 1); /* each leader reaped (or no longer pinned) */
 
@@ -1031,120 +1027,6 @@ static void stop_start_groups(void) {
         signal_hook(hooks[i].pid, SIGKILL);
     until = now_ms() + STOP_WAIT_MS;
   }
-}
-
-/* ------------------------------------------------------------------------- */
-/* Game mode                                                                 */
-/* ------------------------------------------------------------------------- */
-
-static void track(pid_t pid) {
-  if (pidfd >= 0)
-    close(pidfd);
-  current = pid;
-  pidfd = (int)syscall(SYS_pidfd_open, pid, 0); /* -1 -> kill(0) polling */
-  if (pidfd < 0 && errno == ESRCH)
-    need_scan = 1; /* already gone: re-check right away */
-}
-
-/* The flag file marks game mode (auto-upgrade and the maintenance gate only
- * test that it exists) and holds what gameboost-status shows:
- *   pid=  since=  appid=  cmd=
- * Written to a temporary file and renamed, so it never appears half-written
- * or missing while game mode lasts. The daemon creates it; exit.sh removes
- * it once the restore that matters is done (the daemon again as a backstop
- * after exit.sh, and at startup). */
-static void write_flag(pid_t pid, const char *cmd) {
-  char tmp[4096];
-  const char *a = strstr(cmd, "AppId=");
-  cur_appid = a ? strtol(a + 6, NULL, 10) : 0;
-
-  snprintf(tmp, sizeof tmp, "%s.tmp", flag_file);
-  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-  if (fd >= 0) {
-    dprintf(fd, "pid=%d\nsince=%lld\nappid=%ld\ncmd=%s\n", (int)pid,
-            (long long)mode_since, cur_appid, cmd);
-    close(fd);
-    if (!rename(tmp, flag_file))
-      return;
-    unlink(tmp);
-  }
-  /* Fallback: at least mark game mode. */
-  fd = open(flag_file, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
-  if (fd >= 0)
-    close(fd);
-}
-
-/* Tracking only: no exec events during play. */
-static void play(struct found *f) {
-  state = GAME;
-  npending = 0;
-  storm_until = 0;
-  stop_listening();
-  track(f->pid[0]);
-}
-
-static void enter_game_mode(struct found *f) {
-  mode_since = time(NULL);
-  write_flag(f->pid[0], f->first_cmd);
-  logmsg("Detected game process: PID=%d, CMD='%s' session=%lld appid=%ld",
-         (int)f->pid[0], f->first_cmd, (long long)mode_since, cur_appid);
-  run_start(H_START, f);
-  notify("Switching to performance mode");
-  play(f);
-}
-
-/* Another game, or the same one again within the grace window: game mode
- * goes on. The per-process boost is applied to the new processes (start.sh
- * --rebase); nothing is restored, and nobody is notified. */
-static void resume_game(struct found *f, const char *what) {
-  write_flag(f->pid[0], f->first_cmd);
-  logmsg("%s: PID=%d, CMD='%s' session=%lld appid=%ld", what, (int)f->pid[0],
-         f->first_cmd, (long long)mode_since, cur_appid);
-  stop_start_leaders();
-  run_start(H_REBASE, f);
-  play(f);
-}
-
-static void leave_game_mode(void) {
-  logmsg("Leaving game mode: session=%lld appid=%ld", (long long)mode_since,
-         cur_appid);
-  if (pidfd >= 0)
-    close(pidfd), pidfd = -1;
-  current = 0;
-  stop_start_groups();
-  state = EXITING;
-  want_enter = 0;
-  if (run_script(H_EXIT, "exit.sh", NULL) < 0)
-    exit_done();
-  notify("Switching to power-saving mode");
-}
-
-/* exit.sh ended (or was given up on). */
-static void exit_done(void) {
-  unlink(flag_file); /* backstop: exit.sh removes it itself */
-  state = IDLE;
-  if (!stopping)
-    logmsg("Back in normal mode");
-  if (want_enter) { /* a game was seen meanwhile: look again now */
-    want_enter = 0;
-    need_scan = 1;
-  }
-}
-
-/* Settings restored by an earlier run that ended without restoring them
- * (killed, or its stop timed out): any of exit.sh's records. */
-static int records_left(void) {
-  static const char *const names[] = {"state", "cups", "frozen", "desktop"};
-  char path[4096];
-  const char *slash = strrchr(flag_file, '/');
-  int dirn = slash ? (int)(slash - flag_file) : 0;
-  struct stat st;
-  for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
-    snprintf(path, sizeof path, "%.*s/%s", dirn, flag_file, names[i]);
-    if (!stat(path, &st) && (i || st.st_size > 0))
-      return 1;
-  }
-  return 0;
 }
 
 static void queue_check(pid_t pid, int64_t due, int64_t deadline) {
@@ -1273,20 +1155,19 @@ static int drain_events(void) {
       return (int)(stat_events - before); /* EAGAIN: drained */
     }
 
-    if (state != GAME) /* else: stale events queued before IGNORE */
-      for (int m = 0; m < got; ++m) {
-        size_t n = msgs[m].msg_len;
-        for (struct nlmsghdr *nl = (void *)bufs[m]; NLMSG_OK(nl, n);
-             nl = NLMSG_NEXT(nl, n)) {
-          struct cn_msg *cn = NLMSG_DATA(nl);
-          struct proc_event *ev = (void *)cn->data;
-          if (ev->what == PROC_EVENT_EXEC)
-            add_pending(ev->event_data.exec.process_tgid, due);
-          else if (ev->what == PROC_EVENT_COMM)
-            on_rename(ev->event_data.comm.process_tgid,
-                      ev->event_data.comm.comm);
-        }
+    for (int m = 0; m < got; ++m) {
+      size_t n = msgs[m].msg_len;
+      for (struct nlmsghdr *nl = (void *)bufs[m]; NLMSG_OK(nl, n);
+           nl = NLMSG_NEXT(nl, n)) {
+        struct cn_msg *cn = NLMSG_DATA(nl);
+        struct proc_event *ev = (void *)cn->data;
+        if (ev->what == PROC_EVENT_EXEC)
+          add_pending(ev->event_data.exec.process_tgid, due);
+        else if (ev->what == PROC_EVENT_COMM)
+          on_rename(ev->event_data.comm.process_tgid,
+                    ev->event_data.comm.comm);
       }
+    }
 
     if (got < EV_BATCH) /* queue empty: skip the final EAGAIN round trip */
       return (int)(stat_events - before);
@@ -1354,6 +1235,537 @@ static int64_t next_due(void) {
   return d;
 }
 
+/* ------------------------------------------------------------------------- */
+/* During play                                                               */
+/* ------------------------------------------------------------------------- */
+
+/* Exec events stay on during play (without renames): a process the game
+ * starts later, or one started by a process the boost missed (Steam's
+ * pressure-vessel, Proton's python, a launcher), is boosted here as soon as
+ * its first check is due, with no /proc walk in bash. A process belongs to
+ * the game if it is a game itself or descends from one of its root
+ * processes; sharing a cgroup never counts (that would boost Steam). Changes
+ * that need records (cgroup weights) and everything else during the game go
+ * through adapt.sh, one run at a time. */
+
+/* adapt.sh verbs, as bits; cgroup boosts go as "cg:PID" arguments. */
+enum {
+  V_RENDER = 1,
+  V_PAGEOUT = 2,
+  V_TREE = 4,
+  V_DEMOTE = 8,
+  V_RECLAIM = 16,
+  V_RESUME = 32,
+  V_AC = 64,
+};
+static const char *const verb_names[] = {"render",  "pageout", "tree", "demote",
+                                         "reclaim", "resume",  "ac"};
+#define NVERBS (int)(sizeof verb_names / sizeof *verb_names)
+
+static unsigned adapt_pending, adapt_running;
+#define CG_PIDS_MAX 16
+static pid_t cg_pids[CG_PIDS_MAX];
+static int ncg_pids;
+
+/* Follow-ups, counted from entering game mode (or another game taking
+ * over): the render thread is picked once loading is likely over, and again
+ * later in case a long load decided it; Steam's helper is paged out once the
+ * overlay is set up. */
+static const struct {
+  int ms;
+  unsigned verb;
+} followups[] = {
+    {30000, V_RENDER}, {90000, V_PAGEOUT}, {150000, V_RENDER}, {600000, V_RENDER}};
+#define NFOLLOWUPS (int)(sizeof followups / sizeof *followups)
+static int64_t fu_base;
+static int fu_next = NFOLLOWUPS;
+
+static struct found roots; /* the game's root processes */
+static int64_t ac_due;     /* AC changed: act once it settles (0 = no) */
+#define AC_SETTLE_MS 2000
+static unsigned long stat_boosts;
+/* Boosts logged per game mode; the rest are only counted (shader compilers
+ * and helpers can start hundreds). */
+#define BOOST_LOG_MAX 16
+static unsigned play_boosts;
+
+/* Memory pressure trigger: the game stalled on memory for 150 ms within
+ * 2 s. Then adapt.sh reclaims from other apps, at most every 30 s; after
+ * ADAPT_LOW_MAX runs in a row with too little to reclaim, the trigger is
+ * dropped for the rest of the game. */
+static int psifd = -1;
+static int64_t last_reclaim;
+static int low_reclaims;
+#define RECLAIM_EVERY_MS 30000
+#define ADAPT_LOW_MAX 3
+
+/* cgroups seen during play: the game's (their weight is raised once) and
+ * others already looked at for demotion. */
+#define CG_SEEN_MAX 64
+#define CG_PATH_MAX 512
+static char cg_seen[CG_SEEN_MAX][CG_PATH_MAX];
+static int ncg_seen;
+
+/* Read a small /proc/PID/NAME file into BUF (NUL-terminated). */
+static ssize_t read_proc(pid_t pid, const char *name, char *buf, size_t n) {
+  char path[64];
+  snprintf(path, sizeof path, "%d/%s", (int)pid, name);
+  int fd = openat(procfd, path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    return -1;
+  ssize_t r;
+  do
+    r = read(fd, buf, n - 1);
+  while (r < 0 && errno == EINTR);
+  close(fd);
+  if (r < 0)
+    return -1;
+  buf[r] = '\0';
+  return r;
+}
+
+/* CG = PID's cgroup v2 path ("0::PATH"). */
+static int cgroup_of(pid_t pid, char *cg, size_t n) {
+  char buf[CG_PATH_MAX + 64];
+  ssize_t r = read_proc(pid, "cgroup", buf, sizeof buf);
+  if (r <= 0)
+    return -1;
+  for (char *l = buf; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL)
+    if (!strncmp(l, "0::", 3)) {
+      size_t len = strcspn(l + 3, "\n");
+      if (len >= n)
+        return -1;
+      memcpy(cg, l + 3, len);
+      cg[len] = '\0';
+      return 0;
+    }
+  return -1;
+}
+
+/* Returns 1 if CG was not seen before (and is now). */
+static int cg_seen_add(const char *cg) {
+  for (int i = 0; i < ncg_seen; ++i)
+    if (!strcmp(cg_seen[i], cg))
+      return 0;
+  if (ncg_seen == CG_SEEN_MAX)
+    return 0; /* full: no more cgroup changes this game */
+  snprintf(cg_seen[ncg_seen++], CG_PATH_MAX, "%s", cg);
+  return 1;
+}
+
+/* start.sh demotes these apps' cgroups for the game (deprioritize_
+ * background); one started during the game is demoted by adapt.sh. */
+static int is_demote_cg(const char *cg) {
+  const char *app = strstr(cg, "/app.slice/app-");
+  return app && !strchr(app + 11, '/') &&
+         (strcasestr(app, "thunderbird") || strcasestr(app, "qbittorrent"));
+}
+
+/* The parent of PID, from /proc/PID/stat ("PID (COMM) STATE PPID ..."; COMM
+ * may contain anything, so parse after the last ") "). */
+static pid_t ppid_of(pid_t pid) {
+  char buf[512];
+  if (read_proc(pid, "stat", buf, sizeof buf) <= 0)
+    return 0;
+  char *p = strrchr(buf, ')');
+  if (!p || p[1] != ' ' || !p[2] || p[3] != ' ')
+    return 0;
+  return (pid_t)strtol(p + 4, NULL, 10);
+}
+
+static int in_roots(pid_t pid) {
+  for (int i = 0; i < roots.n; ++i)
+    if (roots.pid[i] == pid)
+      return 1;
+  return 0;
+}
+
+/* 2: a game process itself; 1: a descendant of a root process; 0: not the
+ * game's. Steam's reaper is a child subreaper, so Proton's processes stay
+ * below it even when their parents exit. */
+#define ANCESTRY_MAX 64
+static int game_member(pid_t pid, const char *cmd, ssize_t n) {
+  if (n > 0 && is_game(cmd, (size_t)n))
+    return 2;
+  pid_t p = pid;
+  for (int hops = 0; hops < ANCESTRY_MAX; ++hops) {
+    p = ppid_of(p);
+    if (p <= 1)
+      return 0;
+    if (in_roots(p))
+      return 1;
+  }
+  return 0;
+}
+
+/* A Wine process that sets its own thread priorities: argv0 is a Windows
+ * path or a Wine binary, and RLIMIT_NICE lets wineserver map Windows
+ * priorities to nice values (start.sh's wine_sets_nice). Such a process gets
+ * the I/O boost only. */
+static int wine_sets_nice(pid_t pid) {
+  char buf[512];
+  if (read_proc(pid, "cmdline", buf, sizeof buf) <= 0)
+    return 0;
+  const char *a0 = buf, *base = strrchr(a0, '/');
+  base = base ? base + 1 : a0;
+  size_t bl = strlen(base);
+  int wine = (((a0[0] | 32) >= 'a' && (a0[0] | 32) <= 'z') && a0[1] == ':' &&
+              (a0[2] == '\\' || a0[2] == '/')) ||
+             !strcmp(base, "wine") || !strcmp(base, "wine64") ||
+             (bl >= 14 && !strcmp(base + bl - 14, "wine-preloader")) ||
+             (bl >= 16 && !strcmp(base + bl - 16, "wine64-preloader"));
+  if (!wine)
+    return 0;
+  struct rlimit rl;
+  if (prlimit(pid, RLIMIT_NICE, NULL, &rl))
+    return 0;
+  return rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 20;
+}
+
+/* Nice -11 for every thread (nice is per thread), unless one is already
+ * higher; I/O best effort, level 0. As start.sh's set_process_priority. */
+static void boost_process(pid_t pid, int io_only) {
+  char path[32];
+  snprintf(path, sizeof path, "%d/task", (int)pid);
+  int fd = openat(procfd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0)
+    return;
+  static char dirbuf[4096];
+  long nread;
+  while ((nread = syscall(SYS_getdents64, fd, dirbuf, sizeof dirbuf)) > 0)
+    for (long pos = 0; pos < nread;) {
+      struct {
+        uint64_t ino;
+        int64_t off;
+        unsigned short reclen;
+        unsigned char type;
+        char name[];
+      } *e = (void *)(dirbuf + pos);
+      pos += e->reclen;
+      if (e->name[0] < '1' || e->name[0] > '9')
+        continue;
+      id_t tid = (id_t)strtol(e->name, NULL, 10);
+      if (!io_only) {
+        errno = 0;
+        int prio = getpriority(PRIO_PROCESS, tid);
+        if (!errno && prio > -11)
+          setpriority(PRIO_PROCESS, tid, -11);
+      }
+      syscall(SYS_ioprio_set, 1 /* WHO_PROCESS */, (int)tid,
+              (2 << 13) | 0 /* BE 0 */);
+    }
+  close(fd);
+}
+
+/* A process exec'd during play, now due for its check. */
+static void on_play_exec(pid_t pid) {
+  static char buf[CMD_MAX];
+  char comm[32], cg[CG_PATH_MAX];
+  char *cmd;
+
+  if (read_proc(pid, "comm", comm, sizeof comm) <= 0)
+    return;
+  comm[strcspn(comm, "\n")] = '\0';
+  /* wineserver sets its own priority; Steam's web helper is Steam's. */
+  if (!strcmp(comm, "wineserver") || !strcmp(comm, "steamwebhelper"))
+    return;
+  ssize_t n = read_cmdline(pid, buf, &cmd);
+  if (n <= 0)
+    return;
+  int member = game_member(pid, cmd, n);
+  int have_cg = !cgroup_of(pid, cg, sizeof cg);
+
+  if (!member) {
+    if (have_cg && is_demote_cg(cg) && cg_seen_add(cg))
+      adapt_pending |= V_DEMOTE;
+    return;
+  }
+  if (member == 2 && !in_roots(pid) && roots.n < MAX_FOUND)
+    roots.pid[roots.n++] = pid;
+  boost_process(pid, wine_sets_nice(pid));
+  ++stat_boosts;
+  if (have_cg && cg_seen_add(cg) && ncg_pids < CG_PIDS_MAX)
+    cg_pids[ncg_pids++] = pid;
+  if (++play_boosts <= BOOST_LOG_MAX)
+    logmsg("Boosted %s: PID=%d, comm=%s%s",
+           member == 2 ? "another game process" : "a new game process",
+           (int)pid, comm,
+           play_boosts == BOOST_LOG_MAX ? " (further boosts not logged)" : "");
+}
+
+/* In exec order: a new game process joins the roots before its children,
+ * exec'd in the same batch, are checked against them. */
+static void check_pending_play(void) {
+  static pid_t due[MAX_PENDING];
+  int64_t now = now_ms();
+  int ndue = 0, keep = 0;
+  for (int i = 0; i < npending; ++i)
+    if (pending[i].due > now)
+      pending[keep++] = pending[i];
+    else
+      due[ndue++] = pending[i].pid;
+  npending = keep;
+  for (int i = 0; i < ndue; ++i) {
+    ++stat_checks;
+    if (kill(due[i], 0) && errno == ESRCH)
+      continue;
+    on_play_exec(due[i]);
+  }
+}
+
+static void open_pressure(void) {
+  if (psifd >= 0)
+    return;
+  int fd = open("/proc/pressure/memory", O_RDWR | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0)
+    return; /* no PSI: no trigger */
+  static const char trig[] = "some 150000 2000000";
+  if (write(fd, trig, sizeof trig) < 0) {
+    close(fd);
+    return;
+  }
+  psifd = fd;
+  low_reclaims = 0;
+  last_reclaim = INT64_MIN / 2;
+}
+
+static void close_pressure(void) {
+  if (psifd >= 0)
+    close(psifd), psifd = -1;
+}
+
+static void on_pressure(void) {
+  int64_t now = now_ms();
+  if (now - last_reclaim < RECLAIM_EVERY_MS)
+    return;
+  last_reclaim = now;
+  adapt_pending |= V_RECLAIM;
+  logmsg("The game stalls on memory: reclaiming from other apps");
+}
+
+static int64_t followup_due(void) {
+  return state == GAME && fu_next < NFOLLOWUPS
+             ? fu_base + followups[fu_next].ms
+             : INT64_MAX;
+}
+
+static void run_followups(void) {
+  int64_t now = now_ms();
+  while (state == GAME && fu_next < NFOLLOWUPS &&
+         fu_base + followups[fu_next].ms <= now)
+    adapt_pending |= followups[fu_next++].verb;
+}
+
+/* adapt.sh VERB... cg:PID... -- ROOT...: only in GAME, one at a time, and
+ * never alongside start.sh or exit.sh; what comes up meanwhile waits. */
+static int adapt_ready(void) {
+  return state == GAME && (adapt_pending || ncg_pids) && !has_hook(H_ADAPT) &&
+         !has_hook(H_START) && !has_hook(H_EXIT);
+}
+
+static void maybe_adapt(void) {
+  if (!adapt_ready())
+    return;
+
+  static char path[4096], cgs[CG_PIDS_MAX][16], rp[MAX_FOUND][12];
+  static char *argv[2 + NVERBS + CG_PIDS_MAX + 1 + MAX_FOUND + 1];
+  int argc = 0;
+  snprintf(path, sizeof path, "%s/adapt.sh", script_dir);
+  argv[argc++] = path;
+  for (int v = 0; v < NVERBS; ++v)
+    if (adapt_pending & (1u << v))
+      argv[argc++] = (char *)verb_names[v];
+  for (int i = 0; i < ncg_pids; ++i) {
+    snprintf(cgs[i], sizeof cgs[i], "cg:%d", (int)cg_pids[i]);
+    argv[argc++] = cgs[i];
+  }
+  argv[argc++] = "--";
+  for (int i = 0; i < roots.n; ++i) {
+    snprintf(rp[i], sizeof rp[i], "%d", (int)roots.pid[i]);
+    argv[argc++] = rp[i];
+  }
+  argv[argc] = NULL;
+
+  adapt_running = adapt_pending;
+  adapt_pending = 0;
+  ncg_pids = 0;
+  spawn(H_ADAPT, argv);
+}
+
+/* adapt.sh ended with status ST. */
+static void adapt_done(int st) {
+  if (!(adapt_running & V_RECLAIM))
+    return;
+  if (WIFEXITED(st) && WEXITSTATUS(st) == ADAPT_LOW) {
+    if (++low_reclaims >= ADAPT_LOW_MAX && psifd >= 0) {
+      logmsg("Too little memory to reclaim: memory pressure trigger off for "
+             "this game");
+      close_pressure();
+    }
+  } else {
+    low_reclaims = 0;
+  }
+}
+
+/* Exec events during play: the same batching and storm handling as when
+ * idle; a storm's end catches up with one tree boost instead of a scan. */
+static int storm_check(int64_t now, int batch);
+
+static void follow_events(void) {
+  int64_t now = now_ms();
+  if (storm_until) {
+    if (now < storm_until)
+      return;
+    storm_until = 0;
+    win_start = now;
+    win_events = 0;
+    listen_for(PROC_EVENT_EXEC);
+    adapt_pending |= V_TREE;
+    return;
+  }
+  int batch = drain_events();
+  need_scan = 0; /* lost events: covered by the storm's catch-up */
+  if (storm_check(now, batch))
+    return;
+  check_pending_play();
+}
+
+/* ------------------------------------------------------------------------- */
+/* Game mode                                                                 */
+/* ------------------------------------------------------------------------- */
+
+static void track(pid_t pid) {
+  if (pidfd >= 0)
+    close(pidfd);
+  current = pid;
+  pidfd = (int)syscall(SYS_pidfd_open, pid, 0); /* -1 -> kill(0) polling */
+  if (pidfd < 0 && errno == ESRCH)
+    track_lost = 1; /* already gone: re-check right away */
+}
+
+/* The flag file marks game mode (auto-upgrade and the maintenance gate only
+ * test that it exists) and holds what gameboost-status shows:
+ *   pid=  since=  appid=  cmd=
+ * Written to a temporary file and renamed, so it never appears half-written
+ * or missing while game mode lasts. The daemon creates it; exit.sh removes
+ * it once the restore that matters is done (the daemon again as a backstop
+ * after exit.sh, and at startup). */
+static void write_flag(pid_t pid, const char *cmd) {
+  char tmp[4096];
+  const char *a = strstr(cmd, "AppId=");
+  cur_appid = a ? strtol(a + 6, NULL, 10) : 0;
+
+  snprintf(tmp, sizeof tmp, "%s.tmp", flag_file);
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  if (fd >= 0) {
+    dprintf(fd, "pid=%d\nsince=%lld\nappid=%ld\ncmd=%s\n", (int)pid,
+            (long long)mode_since, cur_appid, cmd);
+    close(fd);
+    if (!rename(tmp, flag_file))
+      return;
+    unlink(tmp);
+  }
+  /* Fallback: at least mark game mode. */
+  fd = open(flag_file, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+  if (fd >= 0)
+    close(fd);
+}
+
+/* Track F's first process; exec events stay on (no renames) for the
+ * processes the game starts later. A new game mode starts over; a rebase
+ * (another game took over) keeps the cgroups already boosted and boosts the
+ * new processes' tree. */
+static void play(struct found *f, int rebase) {
+  state = GAME;
+  npending = 0;
+  nwatch = 0;
+  if (!storm_until)
+    listen_for(PROC_EVENT_EXEC);
+  if (!rebase)
+    play_boosts = 0;
+  roots.n = f->n;
+  memcpy(roots.pid, f->pid, (size_t)f->n * sizeof *f->pid);
+  if (!rebase)
+    ncg_seen = 0;
+  char cg[CG_PATH_MAX];
+  for (int i = 0; i < f->n; ++i) /* start.sh boosts these */
+    if (!cgroup_of(f->pid[i], cg, sizeof cg))
+      cg_seen_add(cg);
+  if (rebase)
+    adapt_pending |= V_TREE;
+  fu_base = now_ms();
+  fu_next = 0;
+  open_pressure();
+  track(f->pid[0]);
+}
+
+static void enter_game_mode(struct found *f) {
+  mode_since = time(NULL);
+  write_flag(f->pid[0], f->first_cmd);
+  logmsg("Detected game process: PID=%d, CMD='%s' session=%lld appid=%ld",
+         (int)f->pid[0], f->first_cmd, (long long)mode_since, cur_appid);
+  run_start(f);
+  notify("Switching to performance mode");
+  play(f, 0);
+}
+
+/* Another game, or the same one again within the grace window: game mode
+ * goes on. The per-process boost is applied to the new processes (adapt.sh
+ * tree); nothing is restored, and nobody is notified. */
+static void resume_game(struct found *f, const char *what) {
+  write_flag(f->pid[0], f->first_cmd);
+  logmsg("%s: PID=%d, CMD='%s' session=%lld appid=%ld", what, (int)f->pid[0],
+         f->first_cmd, (long long)mode_since, cur_appid);
+  play(f, 1);
+}
+
+static void leave_game_mode(void) {
+  logmsg("Leaving game mode: session=%lld appid=%ld", (long long)mode_since,
+         cur_appid);
+  if (pidfd >= 0)
+    close(pidfd), pidfd = -1;
+  current = 0;
+  adapt_pending = 0;
+  ncg_pids = 0;
+  fu_next = NFOLLOWUPS;
+  ac_due = 0;
+  close_pressure();
+  stop_start_groups();
+  state = EXITING;
+  want_enter = 0;
+  if (run_script(H_EXIT, "exit.sh", NULL) < 0)
+    exit_done();
+  notify("Switching to power-saving mode");
+}
+
+/* exit.sh ended (or was given up on). */
+static void exit_done(void) {
+  unlink(flag_file); /* backstop: exit.sh removes it itself */
+  state = IDLE;
+  if (!stopping)
+    logmsg("Back in normal mode");
+  if (want_enter) { /* a game was seen meanwhile: look again now */
+    want_enter = 0;
+    need_scan = 1;
+  }
+}
+
+/* Settings restored by an earlier run that ended without restoring them
+ * (killed, or its stop timed out): any of exit.sh's records. */
+static int records_left(void) {
+  static const char *const names[] = {"state", "cups", "frozen", "desktop"};
+  char path[4096];
+  const char *slash = strrchr(flag_file, '/');
+  int dirn = slash ? (int)(slash - flag_file) : 0;
+  struct stat st;
+  for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
+    snprintf(path, sizeof path, "%.*s/%s", dirn, flag_file, names[i]);
+    if (!stat(path, &st) && (i || st.st_size > 0))
+      return 1;
+  }
+  return 0;
+}
+
 /* The kernel counts proc-connector listeners per LISTEN/IGNORE message and
  * does not decrement the count when a listening socket is closed, so exiting
  * while subscribed would leave every later fork/exec/exit (system-wide, until
@@ -1388,10 +1800,11 @@ static void on_game_exit(void) {
   logmsg("Game process ended: PID=%d", (int)current);
   if (pidfd >= 0)
     close(pidfd), pidfd = -1;
+  track_lost = 0;
 
   /* Listen before scanning so nothing exec'd in between is missed. */
-  state = GRACE; /* drain_events keeps events from here on */
-  if (sock >= 0) {
+  state = GRACE;
+  if (sock >= 0 && !storm_until) {
     listen_for(PROC_EVENT_EXEC);
     (void)drain_events();
   }
@@ -1431,6 +1844,9 @@ static void drain_signals(void) {
     case SIGUSR1: /* gameboost-resume.service: back from suspend */
       want_resume = 1;
       break;
+    case SIGUSR2: /* gameboost-ac.service: AC plugged in or pulled */
+      ac_due = now_ms() + AC_SETTLE_MS;
+      break;
     case SIGTERM:
     case SIGINT:
       stopping = 1;
@@ -1451,8 +1867,9 @@ static int shutdown_daemon(void) {
   sched_setscheduler(0, SCHED_OTHER, &(struct sched_param){0});
   setpriority(PRIO_PROCESS, 0, 0);
   logmsg("Stopping: %lu exec events, %lu renames, %lu checks, "
-         "%lu full scans, %lu storm periods",
-         stat_events, stat_renames, stat_checks, stat_scans, stat_storms);
+         "%lu full scans, %lu storm periods, %lu processes boosted in play",
+         stat_events, stat_renames, stat_checks, stat_scans, stat_storms,
+         stat_boosts);
   if (state == GAME || state == GRACE)
     leave_game_mode();
   for (int i = 0; i < nhooks; ++i)
@@ -1474,6 +1891,33 @@ static int shutdown_daemon(void) {
 }
 
 /* ------------------------------------------------------------------------- */
+
+/* After a batch of BATCH events: start a storm period if programs start too
+ * fast (or events were lost). Returns 1 if one started. */
+static int storm_check(int64_t now, int batch) {
+  if (now - win_start >= STORM_WINDOW_MS) {
+    if (stormy && win_events <= STORM_EVENTS) {
+      logmsg("Program start rate back to normal: watching exec events");
+      stormy = 0;
+    }
+    win_start = now;
+    win_events = (unsigned)batch;
+  }
+
+  if (!overflowed && batch <= STORM_BATCH && win_events <= STORM_EVENTS)
+    return 0;
+  if (!stormy)
+    logwarn("Many programs starting: scanning every %d s until it calms "
+            "down", FALLBACK_MS / 1000);
+  stormy = 1;
+  ++stat_storms;
+  overflowed = 0;
+  need_scan = 0;
+  npending = 0; /* the scan at the end of the storm period covers them */
+  stop_listening();
+  storm_until = now + FALLBACK_MS;
+  return 1;
+}
 
 static int usage(void) {
   fprintf(stderr, "usage: gameboostd -m GAME_ERE [-x EXCL_ERE] "
@@ -1708,15 +2152,15 @@ int main(int argc, char **argv) {
   }
 
   for (;;) {
-    struct pollfd p[2] = {{sigfd, POLLIN, 0}, {-1, POLLIN, 0}};
+    struct pollfd p[4] = {{sigfd, POLLIN, 0},
+                          {-1, POLLIN, 0},
+                          {-1, POLLIN, 0},
+                          {-1, POLLPRI, 0}};
     int64_t now = now_ms(), wake = INT64_MAX;
 
-    if (state == GAME) {
-      p[1].fd = pidfd;
-      if (pidfd < 0)
+    if (sock < 0) {
+      if (state != GAME) /* polling for games */
         wake = now + FALLBACK_MS;
-    } else if (sock < 0) {
-      wake = now + FALLBACK_MS;
     } else if (storm_until) {
       wake = storm_until;
     } else if (npending || nwatch) {
@@ -1729,19 +2173,34 @@ int main(int argc, char **argv) {
     } else {
       p[1].fd = sock;
     }
+    if (state == GAME) {
+      p[2].fd = pidfd;
+      if (pidfd < 0 && wake > now + FALLBACK_MS)
+        wake = now + FALLBACK_MS;
+      p[3].fd = psifd;
+      int64_t fu = followup_due();
+      if (fu < wake)
+        wake = fu;
+    }
     if (state == GRACE && grace_until < wake)
       wake = grace_until;
+    if (ac_due && ac_due < wake)
+      wake = ac_due;
     int64_t hd = hook_deadline();
     if (hd < wake)
       wake = hd;
-    if (need_scan && !storm_until) /* a storm ends with a scan anyway */
+    if ((need_scan && !storm_until) || track_lost) /* a storm ends with a scan */
+      wake = now;
+    /* Queued outside the GAME branch (another game took over, a resume or AC
+     * change during the grace period): run it now. */
+    if (adapt_ready())
       wake = now;
 
     int timeout = wake == INT64_MAX ? -1
                   : wake <= now     ? 0
                   : wake - now > 3600000 ? 3600000
                                          : (int)(wake - now);
-    int r = poll(p, 2, timeout);
+    int r = poll(p, 4, timeout);
     if (r < 0 && errno != EINTR) {
       unsubscribe();
       return 1;
@@ -1760,16 +2219,33 @@ int main(int argc, char **argv) {
 
     if (want_resume) {
       want_resume = 0;
-      if ((state == GAME || state == GRACE) && !has_hook(H_RESUME)) {
+      if (state == GAME || state == GRACE) {
         logmsg("Back from suspend: applying the game settings again");
-        run_script(H_RESUME, "start.sh", "--resume");
+        adapt_pending |= V_RESUME;
+      }
+    }
+    if (ac_due && now_ms() >= ac_due) {
+      ac_due = 0;
+      if (state == GAME || state == GRACE) {
+        logmsg("Power source changed: adapting the game settings");
+        adapt_pending |= V_AC;
       }
     }
 
     if (state == GAME) {
-      if ((p[1].revents & POLLIN) || need_scan ||
-          (pidfd < 0 && kill(current, 0) && errno == ESRCH))
+      if ((p[2].revents & POLLIN) || track_lost ||
+          (pidfd < 0 && kill(current, 0) && errno == ESRCH)) {
         on_game_exit();
+        continue;
+      }
+      if (p[3].revents & (POLLERR | POLLNVAL))
+        close_pressure(); /* the trigger went away */
+      else if (p[3].revents & POLLPRI)
+        on_pressure();
+      run_followups();
+      if (sock >= 0)
+        follow_events();
+      maybe_adapt();
       continue;
     }
 
@@ -1799,29 +2275,8 @@ int main(int argc, char **argv) {
     }
 
     int batch = drain_events();
-
-    if (now - win_start >= STORM_WINDOW_MS) {
-      if (stormy && win_events <= STORM_EVENTS) {
-        logmsg("Program start rate back to normal: watching exec events");
-        stormy = 0;
-      }
-      win_start = now;
-      win_events = (unsigned)batch;
-    }
-
-    if (overflowed || batch > STORM_BATCH || win_events > STORM_EVENTS) {
-      if (!stormy)
-        logwarn("Many programs starting: scanning every %d s until it calms "
-                "down", FALLBACK_MS / 1000);
-      stormy = 1;
-      ++stat_storms;
-      overflowed = 0;
-      need_scan = 0;
-      npending = 0; /* the scan at the end of the storm period covers them */
-      stop_listening();
-      storm_until = now + FALLBACK_MS;
+    if (storm_check(now, batch))
       continue;
-    }
 
     if (nwatch)
       expire_watch(now);

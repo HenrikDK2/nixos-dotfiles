@@ -11,9 +11,31 @@
 let
   # A program whose command line matches "/Games/.+\.x86_64": the coreutils
   # tools are one multi-call binary, so a copy of `sleep` wouldn't run.
+  # "Fake.x86_64 SECONDS AFTER" also starts a helper ("sleep 6001") AFTER
+  # seconds in, as games start shader compilers and crash handlers.
   fakeGame = pkgs.runCommandCC "fake-game" { } ''
     mkdir -p "$out/Games/Fake"
-    printf '#include <stdlib.h>\n#include <unistd.h>\nint main(int c, char **v) { sleep(c > 1 ? atoi(v[1]) : 600); return 0; }\n' > game.c
+    cat > game.c <<'EOF'
+    #include <stdlib.h>
+    #include <sys/resource.h>
+    #include <sys/syscall.h>
+    #include <unistd.h>
+    int main(int c, char **v) {
+      if (c > 2) {
+        sleep(atoi(v[2]));
+        if (fork() == 0) {
+          /* Back to the default priority the game's boost would pass on:
+           * only gameboostd can boost the helper again. */
+          setpriority(PRIO_PROCESS, 0, 0);
+          syscall(SYS_ioprio_set, 1, 0, 0);
+          execl("${pkgs.coreutils}/bin/sleep", "sleep", "6001", (char *)0);
+          _exit(1);
+        }
+      }
+      sleep(c > 1 ? atoi(v[1]) : 600);
+      return 0;
+    }
+    EOF
     $CC -O2 game.c -o "$out/Games/Fake/Fake.x86_64"
   '';
 in
@@ -59,15 +81,15 @@ pkgs.testers.runNixOSTest {
     exit_sh = "${nodes.machine.systemd.services.gameboost.serviceConfig.ExecStopPost}".split(" -R ")[1]
     runs = [0]
 
-    def run_game():
+    def run_game(extra=""):
         runs[0] += 1
         machine.succeed(
             "su alice -c 'XDG_RUNTIME_DIR=/run/user/1000 systemd-run --user --scope "
-            f"-u fakegame{runs[0]} {game} 600' >/dev/null 2>&1 &"
+            f"-u fakegame{runs[0]} {game} 600{extra}' >/dev/null 2>&1 &"
         )
 
     def game_pid():
-        return machine.succeed(f"pgrep -xf '{game} 600'").split()[0]
+        return machine.succeed(f"pgrep -xf '{game} 600( [0-9]+)?'").split()[0]
 
     def journal_count(text):
         return int(machine.succeed(f"journalctl -u gameboost -o cat | grep -c '{text}' || true").strip())
@@ -147,13 +169,37 @@ pkgs.testers.runNixOSTest {
         applied = journal_count("applied [0-9]*, failed 0")
         machine.succeed("systemctl start gameboost-resume.service")
         machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'Back from suspend'")
-        # start.sh --resume ran and applied the settings again.
+        # adapt.sh resume ran and applied the settings again.
         wait_more("applied [0-9]*, failed 0", applied)
-        machine.fail("journalctl -u gameboost -o cat | grep -E 'start[.]sh --resume (exited|killed)'")
+        machine.fail("journalctl -u gameboost -o cat | grep -E 'adapt[.]sh (exited|killed)'")
         machine.succeed("systemctl kill -s HUP --kill-whom=main gameboost")
         machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'SIGHUP ignored'")
         time.sleep(1)
         assert main_pid == machine.succeed("systemctl show -p MainPID --value gameboost").strip()
+
+    with subtest("a power source change is adapted to"):
+        machine.succeed("systemctl start gameboost-ac.service")
+        machine.wait_until_succeeds(
+            "journalctl -u gameboost -o cat | grep -q 'Power source changed'", timeout=60
+        )
+        # No battery in the VM: on AC, so the settings are applied again.
+        machine.wait_until_succeeds(
+            "journalctl -u gameboost -o cat | grep -q 'on AC power'", timeout=60
+        )
+        # Real uevents from a mains supply, more than once: udev starts
+        # gameboost-ac on every change, not only the first after boot.
+        # test_power also adds a battery, which makes the VM a laptop.
+        machine.succeed("modprobe test_power")
+        machine.succeed("udevadm settle")
+        for online, text, n in [("off", "on battery", 0), ("on", "on AC power", 1), ("off", "on battery", 1), ("on", "on AC power", 2)]:
+            machine.succeed(f"echo {online} > /sys/module/test_power/parameters/ac_online")
+            wait_more(text, n)
+        # A desktop again; the AC settings (storage included) come back.
+        applied = journal_count("applied [0-9]*, failed 0")
+        machine.succeed("rmmod test_power")
+        machine.succeed("systemctl start gameboost-ac.service")
+        wait_more("on AC power", 3)
+        wait_more("applied [0-9]*, failed 0", applied)
 
     with subtest("game mode lasts through a short gap"):
         exits = journal_count("Leaving game mode")
@@ -170,7 +216,24 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
         machine.wait_until_succeeds(f"test \"$(ps -o ni= -p {pid} | tr -d ' ')\" = -11", timeout=60)
 
+    with subtest("a process the game starts later is boosted by the daemon"):
+        gaps = journal_count("No game running")
+        machine.succeed(f"kill {pid}")
+        wait_more("No game running", gaps)
+        run_game(" 5")
+        machine.wait_until_succeeds("pgrep -xf 'sleep 6001'", timeout=60)
+        helper = machine.succeed("pgrep -xf 'sleep 6001'").split()[0]
+        machine.wait_until_succeeds(f"test \"$(ps -o ni= -p {helper} | tr -d ' ')\" = -11", timeout=30)
+        machine.wait_until_succeeds(
+            "journalctl -u gameboost -o cat | grep -q 'Boosted a new game process.*comm=sleep'", timeout=30
+        )
+        pid = game_pid()
+        machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
+        # No hook failed during play (adapt.sh runs included).
+        machine.fail("journalctl -u gameboost -o cat | grep -E '(start|adapt)[.]sh (exited|killed)'")
+
     with subtest("everything is undone when the game exits"):
+        machine.succeed("pkill -xf 'sleep 6001'")
         machine.succeed(f"kill {pid}")
         wait_normal_mode()
         machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'restored [0-9]*, left 0, failed 0'")

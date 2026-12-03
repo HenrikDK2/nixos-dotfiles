@@ -77,6 +77,9 @@ let
           sc.TimeoutStopSec == "15s" && sc.RuntimeDirectoryPreserve == "yes"
           && hasInfix "gameboostd -R " sc.ExecStopPost && !(sc ? CPUWeight) && !(sc ? IOWeight);
         gameboost-resume = elem "suspend.target" cfg.systemd.services.gameboost-resume.wantedBy;
+        gameboost-ac = hasInfix "SIGUSR2" cfg.systemd.services.gameboost-ac.serviceConfig.ExecStart
+          && hasInfix "gameboost-ac.service" cfg.services.udev.extraRules;
+        gameboost-hold-released = cfg.systemd.services.gameboost-hold.serviceConfig.SuccessExitStatus == "3";
         no-gamemode = !cfg.programs.gamemode.enable;
       };
     };

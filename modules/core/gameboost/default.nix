@@ -44,7 +44,8 @@ let
       runHook preCheck
 
       shellcheck -x -P scripts scripts/start.sh scripts/exit.sh \
-        scripts/notify.sh scripts/session.sh scripts/gpu.sh
+        scripts/adapt.sh scripts/restore.sh scripts/notify.sh \
+        scripts/session.sh scripts/gpu.sh
       # Warnings are shown, not fatal: the release flags stay -Wall.
       $CC -fsyntax-only -Wall -Wextra -Wformat=2 src/*.c
       bash tests/gpu-parse.sh scripts/gpu.sh tests
@@ -59,10 +60,11 @@ let
       install -d "$out/libexec/gameboost"
 
       install -m755 gameboostd gameboost-hold gameboost-pmqos \
-        scripts/start.sh scripts/exit.sh scripts/notify.sh \
+        scripts/start.sh scripts/adapt.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
       # Sourced by the hook scripts, or run through python3: not executables.
-      install -m644 scripts/session.sh scripts/gpu.sh scripts/pageout.py \
+      install -m644 scripts/session.sh scripts/gpu.sh scripts/restore.sh \
+        scripts/pageout.py \
         "$out/libexec/gameboost/"
 
       runHook postInstall
@@ -134,6 +136,9 @@ in
       Type = "notify";
       ExecStart = "${gameboost}/libexec/gameboost/gameboost-hold";
       TimeoutStartSec = "5s";
+      # 3: PPD dropped the hold (profile changed by hand or by powerdevil,
+      # or PPD restarted). Not held again, which could fight powerdevil.
+      SuccessExitStatus = "3";
 
       # Root only so polkit allows the hold without a session; nothing else.
       CapabilityBoundingSet = "";
@@ -183,8 +188,8 @@ in
     };
   };
 
-  # After a suspend, tell the daemon to apply the game settings again (start.sh
-  # --resume): the GPU, CPU and storage settings may not survive it.
+  # After a suspend, tell the daemon to apply the game settings again (adapt.sh
+  # resume): the GPU, CPU and storage settings may not survive it.
   systemd.services.gameboost-resume = {
     description = "GameBoost: apply the game settings again after a suspend";
     wantedBy = [ "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
@@ -193,6 +198,26 @@ in
       Type = "oneshot";
       ExecCondition = "${pkgs.coreutils}/bin/test -e ${flag}";
       ExecStart = "${pkgs.systemd}/bin/systemctl kill --kill-whom=main -s SIGUSR1 gameboost.service";
+    };
+  };
+
+  # A charger plugged in or pulled during a game: the daemon waits 2 s for the
+  # supply to settle, then adapt.sh applies the AC settings or drops the
+  # ones that only make sense on AC (hold, PM QoS, power files). Shipped on
+  # every machine; without a mains supply the rule never fires. RUN, not
+  # SYSTEMD_WANTS: systemd acts on a device's wants only when it appears, and
+  # a supply is there from boot. No start limit: USB-C power negotiation
+  # sends bursts of change events, and the last one must not be dropped.
+  services.udev.extraRules = ''
+    SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ACTION=="change", RUN+="${pkgs.systemd}/bin/systemctl --no-block start gameboost-ac.service"
+  '';
+  systemd.services.gameboost-ac = {
+    description = "GameBoost: adapt the game settings to a power source change";
+    startLimitIntervalSec = 0;
+    serviceConfig = {
+      Type = "oneshot";
+      ExecCondition = "${pkgs.coreutils}/bin/test -e ${flag}";
+      ExecStart = "${pkgs.systemd}/bin/systemctl kill --kill-whom=main -s SIGUSR2 gameboost.service";
     };
   };
 

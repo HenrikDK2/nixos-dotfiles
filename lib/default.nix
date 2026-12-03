@@ -40,12 +40,16 @@ let
       home = map (m: m.path) (lib.filter (m: m.home) found);
     };
 
-  # Same test as is_laptop in the GameBoost scripts: a battery under
-  # /sys/class/power_supply means a laptop.
+  # A battery under /sys/class/power_supply means a laptop. Nix can list
+  # sysfs but not read its attribute files, so this goes by name (BAT0,
+  # BATT, CMB0, ...); peripherals' batteries (hidpp_battery_0,
+  # ps-controller-battery-*) don't match. The GameBoost scripts' is_laptop
+  # (session.sh) reads each supply's type and scope instead.
   hasBattery = root:
-    builtins.any
-      (bat: builtins.pathExists "${root}/sys/class/power_supply/${bat}")
-      [ "BAT0" "BAT1" ];
+    let dir = "${root}/sys/class/power_supply"; in
+    builtins.pathExists dir
+    && builtins.any (name: builtins.match "(BAT|CMB).*" name != null)
+      (builtins.attrNames (builtins.readDir dir));
 
   # GPU vendors, from the kernel drivers that have a PCI device bound. Nix
   # can't read sysfs attribute files (readFile stops with "unexpected

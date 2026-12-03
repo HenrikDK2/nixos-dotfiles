@@ -92,17 +92,6 @@ set_saved() {
     return 1
 }
 
-is_laptop() {
-    [ -d /sys/class/power_supply/BAT0 ] || [ -d /sys/class/power_supply/BAT1 ]
-}
-
-# on_ac: true when running on external power (systemd's own check, which
-# also understands USB-C supplies). Unknown counts as AC.
-on_ac() {
-    systemd-ac-power 2>/dev/null
-    (($? != 1))
-}
-
 # ppd_drives_cpu: power-profiles-daemon is running and drives the CPU itself
 # (amd-pstate in active mode, or intel_pstate). Its "performance" profile then
 # sets the governor, EPP and boost, so GameBoost holds that profile instead of
@@ -290,8 +279,10 @@ tree_pids() {
     done
 }
 
-# cgroups already handled (weight set, or warned once that it can't be).
-declare -A CG_DONE=()
+# cgroups already handled (weight set, or warned once that it can't be), and
+# the game's cgroups (is_game_cg): a cgroup can be the game's before its
+# weight is handled.
+declare -A CG_DONE=() GAME_CG=()
 
 # wine_sets_nice PID: true for a Wine process that can set its own thread
 # priorities. wineserver maps Windows thread priorities to absolute nice
@@ -316,8 +307,44 @@ wine_sets_nice() {
     return 1
 }
 
+# cgroup_of PID: REPLY = PID's cgroup v2 path ("0::/path"), read with
+# builtins (no sed fork).
+cgroup_of() {
+    local line
+    REPLY=''
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ $line == 0::* ]] && { REPLY=${line#0::}; return 0; }
+    done 2>/dev/null < "/proc/$1/cgroup"
+    return 1
+}
+
+# boost_cgroup PID: nice only applies within a cgroup; raise the weight of
+# PID's cgroup. cpu.weight only exists where systemd enabled the cpu
+# controller.
+boost_cgroup() {
+    local cg
+    cgroup_of "$1" && [ -n "$REPLY" ] || return 0
+    cg=$REPLY
+    GAME_CG[$cg]=1
+    [ -z "${CG_DONE[$cg]+x}" ] || return 0
+    CG_DONE[$cg]=1
+    set_saved "/sys/fs/cgroup$cg/cpu.weight" 1000 ||
+        echo "gameboost: could not set cpu.weight in $cg (cpu controller off?); CPU weight boost skipped" >&2
+}
+
+# mark_game_cgroups ROOT...: the cgroups of ROOT and its descendants count as
+# the game's (is_game_cg), without changing anything.
+mark_game_cgroups() {
+    local pid
+    tree_pids "$@"
+    for pid in "${TREE[@]}"; do
+        cgroup_of "$pid" && [ -n "$REPLY" ] && GAME_CG[$REPLY]=1
+    done
+    return 0
+}
+
 set_process_priority() {
-    local pid t cg line comm tids=() io_only=()
+    local pid t comm tids=() io_only=()
     local -A seen=()
 
     for pid; do
@@ -340,18 +367,7 @@ set_process_priority() {
             done
         fi
 
-        # Nice only applies within a cgroup; raise the cgroup's weight.
-        # cgroup v2 entry ("0::/path"); read with builtins, no sed fork.
-        cg=
-        while IFS= read -r line || [ -n "$line" ]; do
-            [[ $line == 0::* ]] && { cg=${line#0::}; break; }
-        done 2>/dev/null < "/proc/$pid/cgroup"
-        # cpu.weight only exists where systemd enabled the cpu controller.
-        if [ -n "$cg" ] && [ -z "${CG_DONE[$cg]+x}" ]; then
-            CG_DONE[$cg]=1
-            set_saved "/sys/fs/cgroup$cg/cpu.weight" 1000 ||
-                echo "gameboost: could not set cpu.weight in $cg (cpu controller off?); CPU weight boost skipped" >&2
-        fi
+        boost_cgroup "$pid"
     done
 
     [ ${#tids[@]} -gt 0 ] && renice -n -11 -p "${tids[@]}" >/dev/null 2>&1
@@ -375,15 +391,18 @@ boost_tree() {
 # Short EEVDF slice for the render thread. A thread with a shorter slice than
 # its competitors gets the CPU back sooner when it wakes; in testing, late
 # frames went from 12 to 0 at nice -11. Only one thread may get it: shortening
-# every thread made wake-ups about 9x worse. Picked once, ~30 s in: the
-# busiest SCHED_OTHER thread of the game's processes, preferring known engine
-# render-thread names and skipping known helper threads. Nothing to restore:
-# the thread ends with the game. The pick is kept in $RENDER, so a later run
-# (another game taking over, a daemon restart) leaves it be while that thread
-# lives.
+# every thread made wake-ups about 9x worse. Picked by gameboostd's render
+# deadlines (+30 s, +150 s, +600 s), so a long loading phase doesn't decide
+# it: the busiest SCHED_OTHER thread of the game's processes, preferring known
+# engine render-thread names and skipping known helper threads. The pick is
+# kept in $RENDER ("TID STARTTIME OLDSLACK"); a later pick keeps it unless it
+# is gone, below RENDER_MIN_BUSY, or another thread is RENDER_SWITCH times
+# busier, and then gives it its default slice and timer slack back. Nothing
+# to restore at the end: the thread ends with the game.
 RENDER_SLICE_NS=500000   # default slice is 1.6-3 ms depending on the kernel
 RENDER_SAMPLE_S=3
 RENDER_MIN_BUSY=20       # percent of one CPU over the sample
+RENDER_SWITCH=15         # tenths: 1.5 times busier
 
 # starttime_of TID: REPLY = TID's start time (field 22 of its stat), which
 # tells a thread from a later one with the same id.
@@ -402,17 +421,19 @@ starttime_of() {
 }
 
 boost_render_thread() {
-    local pid t tid name line head rest policy run base state d best='' best_name='' best_d=0 pref='' pref_name='' pref_d=0
+    local pid t tid name line head rest policy run state d best='' best_name='' best_d=0 pref='' pref_name='' pref_d=0
+    local old='' old_start='' old_slack='' old_d=-1 slack
     local -a f
     local -A t0=()
 
-    # One per game session: the thread picked earlier still runs.
-    read -r tid d 2>/dev/null < "$RENDER" && starttime_of "$tid" && [[ $REPLY == "$d" ]] && return
-
-    # Not with sched_ext, and only if it is shorter than the default slice.
+    # Not with sched_ext: its scheduler decides slices itself.
     read -r state 2>/dev/null < /sys/kernel/sched_ext/state && [[ $state == enabled ]] && return
-    read -r base 2>/dev/null < /sys/kernel/debug/sched/base_slice_ns &&
-        ((base <= RENDER_SLICE_NS)) && return
+
+    # The thread picked earlier, if it still runs.
+    if read -r old old_start old_slack 2>/dev/null < "$RENDER" &&
+        ! { starttime_of "$old" && [[ $REPLY == "$old_start" ]]; }; then
+        old=''
+    fi
 
     # Threads come and go: read errors are expected, so stderr is
     # redirected once per loop.
@@ -426,6 +447,8 @@ boost_render_thread() {
 
     for t in "${!t0[@]}"; do
         read -r run _ < "$t/schedstat" || continue
+        d=$((run - t0[$t]))
+        [[ $t == */task/"$old" ]] && old_d=$d
         read -r name < "$t/comm" || continue
         case $name in
             wineserver | dxvk-shader* | dxvk-submit | dxvk-queue | dxvk-frame | vkd3d* | *Worker* | *worker* | TaskGraph* | *Pool*) continue ;;
@@ -443,7 +466,6 @@ boost_render_thread() {
         policy=${f[38]}
         [[ $policy == 0 ]] || continue
 
-        d=$((run - t0[$t]))
         case $name in
             RenderThread* | RHIThread | UnityGfxDevice*)
                 ((d > pref_d)) && { pref=$t pref_name=$name pref_d=$d; } ;;
@@ -454,29 +476,23 @@ boost_render_thread() {
 
     ((best_d * 100 >= RENDER_MIN_BUSY * RENDER_SAMPLE_S * 1000000000)) || return
     tid=${best##*/}
+    [[ $tid == "$old" ]] && return
+    # Keep the earlier pick while it is busy enough and not clearly beaten.
+    if [[ -n $old ]] && ((old_d * 100 >= RENDER_MIN_BUSY * RENDER_SAMPLE_S * 1000000000)) &&
+        ((best_d * 10 < old_d * RENDER_SWITCH)); then
+        return
+    fi
+    read -r slack 2>/dev/null < "/proc/$tid/timerslack_ns" || return
     [ -d "$best" ] && chrt -o -T "$RENDER_SLICE_NS" -p 0 "$tid" >/dev/null 2>&1 || return
     echo 1 > "/proc/$tid/timerslack_ns" 2>/dev/null   # minimum timer slack
-    starttime_of "$tid" && printf '%s %s\n' "$tid" "$REPLY" > "$RENDER"
-    echo "gameboost: render thread $tid ($best_name): slice ${RENDER_SLICE_NS} ns"
-}
-
-# Processes the game starts after detection (Proton starting the .exe, a
-# launcher starting the game) are covered by running the priority step again.
-# Runs in the foreground: gameboostd stops start.sh (its whole process group,
-# background jobs included) when game mode ends.
-FOLLOW_UP=(10 boost 20 render 27 boost 30 pageout)   # +10 s, +30 s (+3 s sample), +60 s, +90 s
-
-follow_up() {
-    local i
-    for ((i = 0; i < ${#FOLLOW_UP[@]}; i += 2)); do
-        sleep "${FOLLOW_UP[i]}"
-        [ -f "$FLAG" ] || return
-        case ${FOLLOW_UP[i + 1]} in
-            boost) boost_tree "$@" ;;
-            render) tree_pids "$@"; boost_render_thread "${TREE[@]}" ;;
-            pageout) ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; pageout_steam_helper ) & ;;
-        esac
-    done
+    starttime_of "$tid" && printf '%s %s %s\n' "$tid" "$REPLY" "$slack" > "$RENDER"
+    # The earlier pick goes back to the default slice (runtime 0) and its
+    # own timer slack; chrt keeps its nice value.
+    if [[ -n $old ]]; then
+        chrt -o -T 0 -p 0 "$old" >/dev/null 2>&1
+        [[ $old_slack == +([0-9]) ]] && echo "$old_slack" > "/proc/$old/timerslack_ns" 2>/dev/null
+    fi
+    echo "gameboost: render thread $tid ($best_name): slice ${RENDER_SLICE_NS} ns${old:+ (was $old)}"
 }
 
 # Printing waits until the game ends: cupsd idle-exits on its own, but its
@@ -515,10 +531,10 @@ freeze_maintenance() {
 }
 
 # is_game_cg PATH: PATH (relative to /sys/fs/cgroup) is, or contains, a game
-# cgroup (one boost_tree put in CG_DONE).
+# cgroup (from boost_tree or mark_game_cgroups).
 is_game_cg() {
     local k
-    for k in "${!CG_DONE[@]}"; do [[ $k == "$1" || $k == "$1"/* ]] && return 0; done
+    for k in "${!GAME_CG[@]}"; do [[ $k == "$1" || $k == "$1"/* ]] && return 0; done
     return 1
 }
 
@@ -540,28 +556,43 @@ deprioritize_background() {
 }
 
 # Move other apps' cold memory into zram while the game loads, instead of the
-# kernel doing it mid-game under pressure. Run in the background at
-# SCHED_IDLE; the compression cost lands on otherwise idle CPU time.
+# kernel doing it mid-game under pressure, and again when the game stalls on
+# memory (gameboostd's memory pressure trigger). Run at SCHED_IDLE; the
+# compression cost lands on otherwise idle CPU time. 25% of each app the
+# first time, 10% after that, so an app the user switches to is not paged out
+# again and again. Returns 1 when less than RECLAIM_MIN was eligible:
+# gameboostd stops the trigger after a few of those in a row.
+# A run stops after RECLAIM_BUDGET_S, so a starved one doesn't hold up the
+# verbs queued behind it (adapt.sh runs one at a time).
+RECLAIM_MIN=$((256 * 1024 * 1024))
+RECLAIM_BUDGET_S=20
+RECLAIMED=/run/gameboost/reclaimed
+
 reclaim_idle_apps() {
-    local cg cur
+    local cg cur div=4 total=0 start=$SECONDS
+    [ -e "$RECLAIMED" ] && div=10
+    : > "$RECLAIMED"
     for cg in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/*/; do
+        [ -f "$FLAG" ] || return 0
+        ((SECONDS - start < RECLAIM_BUDGET_S)) || break
         cg=${cg%/}
         is_game_cg "${cg#/sys/fs/cgroup}" && continue   # the game and Steam's scope
         read -r cur 2>/dev/null < "$cg/memory.current" || continue
         ((cur > 64 * 1024 * 1024)) || continue
-        # 25% of the app's memory; MGLRU picks the coldest pages, and
-        # swappiness=200 makes them anonymous memory (to zram) rather than
-        # the app's code. EAGAIN when it can't reclaim that much is harmless
-        # and not retried.
-        echo "$((cur / 4)) swappiness=200" > "$cg/memory.reclaim" 2>/dev/null
+        total=$((total + cur))
+        # MGLRU picks the coldest pages, and swappiness=200 makes them
+        # anonymous memory (to zram) rather than the app's code. EAGAIN
+        # when it can't reclaim that much is harmless and not retried.
+        echo "$((cur / div)) swappiness=200" > "$cg/memory.reclaim" 2>/dev/null
     done
+    ((total >= RECLAIM_MIN))
 }
 
 # Steam games run inside Steam's own cgroup, which reclaim_idle_apps skips as
 # a whole. Its largest idle part is Steam's web helper (library, store,
 # friends; often a few hundred MB): page out just those processes into zram,
 # never the game's. Only when the helper shares a game's cgroup; otherwise the
-# cgroup reclaim covered it. Run from follow_up 90 s in, once the helper has
+# cgroup reclaim covered it. Run by gameboostd 90 s in, once the helper has
 # finished the launch UI and the overlay setup, so what goes out stays out;
 # the first overlay open afterwards is a little slower. It runs at SCHED_IDLE
 # and can be starved for a while, so game mode is checked again right before.
@@ -685,8 +716,8 @@ trim_desktop() {
     esac
 }
 
-# The system-wide part, done again after a resume (--resume): each write is
-# idempotent, and set_saved keeps the first original.
+# The system-wide part, done again after a resume or an AC change (adapt.sh):
+# each write is idempotent, and set_saved keeps the first original.
 apply_system() {
     if ! is_laptop; then
         disable_sata_power_management
@@ -695,8 +726,8 @@ apply_system() {
     fi
 
     # Laptops on battery keep their power profile: only the priority boost
-    # applies. Checked at game start and after a resume; plugging in or
-    # unplugging during the game is not followed.
+    # applies. Checked at game start, after a resume, and when AC is plugged
+    # in during the game (adapt.sh ac undoes this part when it is pulled).
     if ! is_laptop || on_ac; then
         set_cpu_performance
         set_gpu_performance
@@ -708,31 +739,15 @@ summary() {
     echo "gameboost: applied $N_APPLIED, failed $N_FAILED"
 }
 
+# The synchronous part: gameboostd's deadlines bring the rest (adapt.sh:
+# render pick, pageout, memory reclaim, resume), and it boosts game
+# processes started later itself.
 main() {
     [ -d "${STATE%/*}" ] || mkdir -p "${STATE%/*}"
     # exit.sh restores exactly what is listed here; an empty file means
     # "nothing was changed", not "start.sh never ran".
     : >> "$STATE"
     load_saved
-
-    case ${1-} in
-        # Another game took over, or the game came back within the grace
-        # period: the per-process part for the new processes.
-        --rebase)
-            shift
-            [ -f "$FLAG" ] || return 0
-            boost_tree "$@"
-            summary
-            follow_up "$@"
-            return 0 ;;
-        # gameboost-resume.service, after a suspend: some settings may not
-        # have survived it.
-        --resume)
-            [ -f "$FLAG" ] || return 0
-            apply_system
-            summary
-            return 0 ;;
-    esac
 
     boost_tree "$@"
     apply_system
@@ -745,9 +760,7 @@ main() {
     ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; reclaim_idle_apps ) &
     trim_desktop "$1" &
     summary
-
-    follow_up "$@"
 }
 
-# Sourced by tests/records.sh for set_saved.
+# Sourced by adapt.sh (as a library) and tests/records.sh.
 [[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"

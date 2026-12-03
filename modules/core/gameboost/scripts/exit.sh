@@ -23,63 +23,9 @@ FLAG=$RUN/running.flag
 # as_user, shared by the hook scripts.
 # shellcheck source=session.sh
 . "${BASH_SOURCE[0]%/*}/session.sh"
-# read_value, shared with start.sh.
-# shellcheck source=gpu.sh
-. "${BASH_SOURCE[0]%/*}/gpu.sh"
-
-RESTORED=0 LEFT=0 FAILED=0
-
-# restore_state: put back every file in $STATE whose value is still the one
-# start.sh wrote. Each file once, newest record first, so the GPU profile goes
-# back while the level is still "manual", then the level.
-#
-# Records are "FILE<TAB>ORIGINAL<TAB>APPLIED": ORIGINAL counts only on a
-# file's first record ("-": unreadable), APPLIED only on its last ("-": the
-# write did not take). A value someone else set during the game (LACT,
-# power-profiles-daemon, the user) is left alone. "FILE=VALUE" records from an
-# older start.sh are restored unconditionally.
-restore_state() {
-    local line f o a cur i n=0
-    local -a files=()
-    local -A orig=() applied=() last=()
-
-    [ -f "$STATE" ] || return 0
-    while IFS= read -r line || [[ -n $line ]]; do
-        if [[ $line == *$'\t'*$'\t'* ]]; then
-            f=${line%%$'\t'*} a=${line##*$'\t'}
-            o=${line#*$'\t'} o=${o%$'\t'*}
-        elif [[ $line == ?*=* ]]; then
-            f=${line%=*} o=${line##*=} a='?'
-        else
-            continue
-        fi
-        [[ -n ${orig[$f]+x} ]] || orig[$f]=$o
-        applied[$f]=$a
-        last[$f]=$n
-        files[n++]=$f
-    done < "$STATE"
-
-    for ((i = n - 1; i >= 0; i--)); do
-        f=${files[i]}
-        ((last[$f] == i)) || continue
-        o=${orig[$f]} a=${applied[$f]}
-        [[ $a == - || $o == - ]] && continue   # never written, or no original
-        read_value "$f" || continue   # gone (the game's cgroup): nothing to undo
-        cur=$REPLY
-        [[ $cur == "$o" ]] && continue
-        if [[ $a != '?' && $cur != "$a" ]]; then
-            echo "<4>gameboost: $f changed during the game ($a -> $cur), leaving it"
-            LEFT=$((LEFT + 1))
-            continue
-        fi
-        if echo "$o" 2>/dev/null > "$f" && read_value "$f" && [[ $REPLY == "$o" ]]; then
-            RESTORED=$((RESTORED + 1))
-        else
-            echo "<4>gameboost: could not restore $f to $o"
-            FAILED=$((FAILED + 1))
-        fi
-    done
-}
+# restore_state, shared with adapt.sh.
+# shellcheck source=restore.sh
+. "${BASH_SOURCE[0]%/*}/restore.sh"
 
 # Wine leftovers of the game: a prefix whose processes are all its own
 # infrastructure (wineserver, services.exe, winedevice.exe, ...) once the
@@ -158,11 +104,12 @@ cleanup_lingering() {
 
 # The render thread start.sh gave a short slice, if it still runs (GameBoost
 # stopped or restarted mid-game): back to the default slice, so a pick after
-# the restart doesn't leave two such threads. The marker is "TID STARTTIME".
+# the restart doesn't leave two such threads, and its own timer slack back.
+# The marker is "TID STARTTIME OLDSLACK" (see boost_render_thread).
 reset_render_thread() {
-    local tid start line head rest
+    local tid start slack line head rest
     local -a f
-    read -r tid start _ 2>/dev/null < "$RENDER" || return 0
+    read -r tid start slack _ 2>/dev/null < "$RENDER" || return 0
     [[ $tid =~ ^[0-9]+$ ]] || return 0
     read -r line 2>/dev/null < "/proc/$tid/stat" || return 0
     head=${line%") "*} rest=${line#"$head") }
@@ -172,6 +119,7 @@ reset_render_thread() {
     set +f
     [[ ${f[19]-} == "$start" ]] || return 0   # the PID was reused
     chrt -o -T 0 -p 0 "$tid" >/dev/null 2>&1
+    [[ $slack =~ ^[0-9]+$ ]] && echo "$slack" 2>/dev/null > "/proc/$tid/timerslack_ns"
     return 0
 }
 
@@ -251,7 +199,8 @@ main() {
 
     restore_state
     reset_render_thread
-    rm -f "$STATE" "$RENDER"
+    # The reclaim marker too: the next game's first reclaim takes 25% again.
+    rm -f "$STATE" "$RENDER" "$RUN/reclaimed"
     echo "gameboost: restored $RESTORED, left $LEFT, failed $FAILED"
 
     ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; cleanup_lingering ) &
