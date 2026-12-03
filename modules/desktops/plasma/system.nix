@@ -1,4 +1,4 @@
-{ config, lib, pkgs, helpers, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   # nixpkgs deletes KDE's service cache (ksycoca) at every login (twice) and
@@ -20,7 +20,7 @@ let
     fi
   '';
 in
-{
+lib.mkIf (config.dotfiles.desktop == "plasma") {
   system.userActivationScripts.rebuildSycoca = lib.mkForce rebuildSycocaIfChanged;
   systemd.user.services.nixos-rebuild-sycoca.script = lib.mkForce rebuildSycocaIfChanged;
 
@@ -31,9 +31,6 @@ in
   #   title bar to feed.
   # - kaccess: only forwards X11 bell events to KWin, so old X11/XWayland
   #   apps ringing the terminal bell are now silent.
-  # - The document portal: exposes host files to Flatpak/Snap apps, and none
-  #   are installed. xdg-desktop-portal logs "Document portal fuse mount point
-  #   unknown" once at start and carries on; xdg-permission-store stays.
   # - Baloo (indexing is off, it only ran its ExecCondition) and the login
   #   sound.
   # - The login splash: a QML process animating while the autostart apps load.
@@ -43,7 +40,6 @@ in
     kunifiedpush-distributor.enable = false;
     plasma-gmenudbusmenuproxy.enable = false;
     plasma-kaccess.enable = false;
-    xdg-document-portal.enable = false;
     kde-baloo.enable = false;
     plasma-startupsound.enable = false;
     plasma-ksplash.enable = false;
@@ -90,43 +86,11 @@ in
     };
   };
 
-  # No dump is ever written (see above), so its socket only sits armed.
-  systemd.coredump.enable = false;
-
-  # lactd is in systemd.packages, so this becomes a drop-in by itself.
-  systemd.services.lactd.environment.MALLOC_ARENA_MAX = "2";
-
-  # Discord's TTS pulls in speech-dispatcher. Only the wrapper changes, and
-  # Discord is unfree, so it's assembled locally from the binary tarball
-  # anyway. Home Manager uses the global pkgs, so it gets this one too.
-  nixpkgs.overlays = [
-    (final: prev: { discord = prev.discord.override { withTTS = false; }; })
-  ];
-
   services = {
-    xserver = {
-      enable = true;
-      xkb.layout = "dk";
-    };
-
-    printing.enable = true;
-    # Under systemd, socket-activated cupsd only exits when idle with the web
-    # interface (localhost:631) off.
-    printing.webInterface = false;
     # cupsd turns colord on; KWin does display ICC itself, and colord-kde's
     # kded module is X11-only.
     colord.enable = false;
-    lact.enable = true;
     geoclue2.enable = false;
-
-    # Screen reader and text-to-speech, on by default with Plasma. Not used
-    # here; off, websites can't start speech-dispatcher through Firefox either.
-    orca.enable = false;
-    speechd.enable = false;
-
-    # HID peripherals report their battery by uevent; nothing to poll on a
-    # desktop.
-    upower.noPollBatteries = lib.mkIf (!helpers.isLaptop) true;
 
     desktopManager.plasma6.enable = true;
     # No Qt5 apps installed.
@@ -134,48 +98,9 @@ in
     displayManager.plasma-login-manager.enable = true;
   };
 
-  # The defaults add unifont, Noto CJK serif, FreeFont and TeX Gyre on top of
-  # Plasma's Noto, and every GUI process sorts the whole set for fallback.
-  fonts.enableDefaultPackages = false;
-  fonts.packages = with pkgs; [
-    dejavu_fonts
-    liberation_ttf
-    noto-fonts-cjk-sans
-    noto-fonts-color-emoji
-  ];
-
-  programs.appimage = {
-    enable = true;
-    binfmt = true;
-
-    package = pkgs.appimage-run.override {
-      extraPkgs = pkgs: [
-        pkgs.libgpg-error
-        pkgs.nghttp2
-      ];
-    };
-  };
-
   programs.kde-pim.enable = false;
 
-  # Offline NixOS manual (nixos-help, man configuration.nix) and info pages.
-  # Building the manual's option docs makes every evaluation slower; ordinary
-  # man pages and /share/doc stay.
-  documentation.nixos.enable = false;
-  documentation.info.enable = false;
-
-  # fish turns on the man-page index (for `man <Tab>` completions) and has it
-  # rebuilt at every boot: an rsync --checksum of every man page plus mandb.
-  # Build it with the system instead (during auto-upgrade, in the background
-  # slice); man, apropos and fish completions work the same.
-  documentation.man.cache.generateAtRuntime = false;
-
-  # Started over D-Bus on first use (System Settings > Users, the account
-  # portal) instead of at every boot; no session component needs it at login.
-  systemd.services.accounts-daemon.wantedBy = lib.mkForce [ ];
-
   environment = {
-    sessionVariables.SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
     plasma6.excludePackages = with pkgs.kdePackages; [
       kate
       qrca
