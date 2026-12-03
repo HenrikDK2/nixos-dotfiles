@@ -47,7 +47,7 @@ in
           fi
         }
 
-        seedDir "${configSeed}"                     "$HOME/.config/qBittorrent"
+        seedDir "${configSeed}"      "$HOME/.config/qBittorrent"
         seedDir "${./files/.local/share/qBittorrent}" "$HOME/.local/share/qBittorrent"
 
         # The seed above never overwrites, so merge these keys into the existing
