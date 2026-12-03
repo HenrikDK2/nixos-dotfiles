@@ -38,7 +38,7 @@ latency.protonLowLatency.vrr = true;
 
 Not changed, on purpose:
 
-- **CPU governor and power-profiles-daemon.** On amd-pstate (active), power-profiles-daemon writes both the governor and EPP from its profile, and powerdevil selects "performance" on AC at login. So the `performance` governor setting is redundant on the desktop rather than conflicting.
+- **CPU governor and power-profiles-daemon.** On amd-pstate (active), power-profiles-daemon writes both the governor and EPP from its profile, and powerdevil selects "performance" on AC at login. So the `performance` governor that `cpu-governor.service` sets at boot on the desktop is redundant rather than conflicting.
 - **Polling rate.** It is a device setting. Above about 2 kHz the gain is at most ~0.4 ms, and some games stutter at 8 kHz. `usbhid.mousepoll` does nothing on xHCI.
 
 ## Checking that it works

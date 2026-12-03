@@ -23,7 +23,6 @@
     "debugfs=off"                   # Disable mounting of debugfs (kernel debugging filesystem) for security/hardening
     "vsyscall=none"                 # Disable legacy vsyscall interface; improves security by preventing old syscall mechanisms
     "split_lock_detect=off"         # Disable split-lock detection (avoids performance penalties or crashes on CPUs supporting this feature)
-    "rootflags=noatime"             # Mount the root filesystem with noatime; avoids updating file access timestamps to reduce disk writes
     "rfkill.default_state=1"        # Set wireless device killswitch state to enabled by default (allows radios to start enabled)
     "rfkill.master_switch_mode=2"   # Configure rfkill master switch behavior; mode 2 controls how hardware/software radio blocks interact
     "amdgpu.msi=1"                  # Enable Message Signaled Interrupts (MSI) for AMD GPUs; can improve interrupt handling/stability
@@ -38,6 +37,7 @@
     "audit=0"                       # Nothing uses audit; this makes it definitive
     "cgroup_disable=pressure"       # No per-cgroup PSI updates on every context switch; /proc/pressure stays. systemd-oomd is off, and systemd's MemoryPressureWatch falls back to the global file
     "cgroup.memory=nokmem,nosocket" # Don't charge slab objects and socket buffers to cgroups; background.slice's MemoryHigh then counts page cache and anonymous memory, not dentries/inodes
+    "sysctl.vm.mem_profiling=never" # nixpkgs builds kernels with memory-allocation profiling on (a tag counter per allocation, page_ext ~0.2% of RAM, slab obj_ext); CachyOS and Arch leave it off. /proc/allocinfo stops reporting
 
     # Gaming latency optimizations
     "preempt=full"                  # Request full kernel preemption; may improve scheduling responsiveness, with possible throughput overhead
@@ -85,8 +85,24 @@
   # Desktop CPU performance governor
   # Keeps the CPU governor in performance mode to reduce frequency ramp-up delays.
   # Increases power consumption and heat; may reduce thermal boost headroom.
-  powerManagement.cpuFreqGovernor =
-    lib.mkIf (!helpers.isLaptop) "performance";
+  # Set by this oneshot instead of powerManagement.cpuFreqGovernor, which
+  # pulls in cpupower: built locally from the patched CachyOS kernel source
+  # at every kernel update, as no binary cache has it.
+  systemd.services.cpu-governor = lib.mkIf (!helpers.isLaptop) {
+    description = "CPU frequency governor: performance";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-modules-load.service" ];
+    unitConfig.ConditionPathExists = "/sys/devices/system/cpu/cpufreq";
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+        echo performance > "$g" || true
+      done
+    '';
+  };
 
   # Mesa RADV Vulkan optimizations
   environment.sessionVariables = {
