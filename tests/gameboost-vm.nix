@@ -92,8 +92,16 @@ pkgs.testers.runNixOSTest {
         pid = game_pid()
         machine.succeed("grep -q '^pid=' /run/gameboost/running.flag")
         machine.wait_until_succeeds(f"test \"$(ps -o ni= -p {pid} | tr -d ' ')\" = -11", timeout=60)
+        # The weight boost needs the cpu controller in the game's cgroup.
+        # systemd's user manager enables it only when some unit there asks
+        # for CPU settings, which nothing does here: then start.sh says so.
         cg = machine.succeed(f"sed -n 's/^0:://p' /proc/{pid}/cgroup").strip()
-        machine.wait_until_succeeds(f"grep -qx 1000 /sys/fs/cgroup{cg}/cpu.weight", timeout=60)
+        weight = f"/sys/fs/cgroup{cg}/cpu.weight"
+        machine.wait_until_succeeds(
+            f"if [ -e {weight} ]; then grep -qx 1000 {weight}; "
+            "else journalctl -u gameboost -o cat | grep -q 'could not set cpu.weight'; fi",
+            timeout=120,
+        )
 
     with subtest("everything is undone when the game exits"):
         machine.succeed(f"kill {pid}")

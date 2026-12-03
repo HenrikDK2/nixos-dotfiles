@@ -706,6 +706,7 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
   Never include steam or steamwebhelper tgids. Name the scope by pid, not appid, to avoid collisions with a lingering wineserver.
 - At +10 s, use `AttachProcessesToUnit` for any root children still outside the scope.
 - On success, skip the `set_saved` cpu.weight write on Steam's scope; the scope dies with the game, so nothing needs restoring. On failure (no bus, uid < 1000, unit exists), fall back to today's write.
+- **Found by the P0.7 VM test:** the existing `cpu.weight=1000` write on the game's cgroup (start.sh `set_process_priority`) only works when the cpu controller is enabled in that cgroup. systemd's user manager enables it on demand, only when some unit under the slice asks for CPU settings. On a stock user manager the file does not exist, and start.sh logs "could not set cpu.weight". A transient scope created with `CPUWeight=1000` makes systemd enable the controller along the path, so this item also makes the weight boost reliable. Its priority is raised accordingly.
 - **Verify:** `/proc/PID/cgroup`, Steam still shows Running, the Stop button still works, and pressure-vessel's cgroup view, for both a Proton and a native game.
 - **Rating:** impact medium, effort M, risk medium.
 
@@ -832,7 +833,7 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 | P3.2 | Built-in non-game AppId list | 3 | medium | S | low | P3.1 |
 | P3.3 | Env markers (AppImage, Heroic/Lutris) | 3 | medium | M | medium | — |
 | P4.1 | nix-daemon cpu.idle during play | 4 | medium | S | low | — |
-| P4.3 | Game transient scope | 4 | medium | M | medium | — |
+| P4.3 | Game transient scope (also makes the cpu.weight boost reliable) | 4 | high | M | medium | — |
 | P4.9 | DND config / idle inhibit helper | 4 | medium | S | low | — |
 | P5.1 | Hook-side structured logging | 5 | medium | S | low | P1.8 |
 | P5.4 | Typed undo journal | 5 | medium | L | medium | P1.6, P1.8, P0.7 |
