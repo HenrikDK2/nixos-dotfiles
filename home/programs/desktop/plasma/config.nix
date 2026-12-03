@@ -22,15 +22,25 @@
     };
 
     # kded modules with nothing to do here (KF6 still reads kded5rc):
-    # - Flatpak browser integration: Flatpak is off, yet it runs `flatpak
-    #   override` for 8 browsers at every login.
     # - Keyboard LED accent colour (off): starts a root HID helper at login.
     # - inotify limit survey: reads every fd of every process every 10 min,
     #   for a "limit low" warning the configured limits never reach.
+    # - Print manager: renews a CUPS subscription every hour, which keeps
+    #   socket-activated cupsd from ever exiting.
+    # freespacenotifier stays; GameBoost unloads it during games.
     kded5rc = {
-      Module-browserintegrationflatpakintegrator.autoload = false;
       Module-kameleon.autoload = false;
       Module-inotify.autoload = false;
+      Module-printmanager.autoload = false;
+      Module-appmenu.autoload = false;                     # no global menu widget
+      Module-baloosearchmodule.autoload = false;           # Baloo is off
+      Module-screenreader.autoload = false;                # Orca is off
+      Module-donationmessage.autoload = false;             # yearly donation pop-up
+      Module-smbwatcher.autoload = false;                  # no Samba
+      Module-remotenotifier.autoload = false;              # remote:/ folder watcher
+      Module-wpad_detector.autoload = false;               # proxy lookups on network changes
+      Module-lookandfeelautoswitcher.autoload = false;     # fixed Breeze Dark
+      Module-plasma_accentcolor_service.autoload = false;  # accent colour from wallpaper
     };
 
     # Don't keep clipboard history.

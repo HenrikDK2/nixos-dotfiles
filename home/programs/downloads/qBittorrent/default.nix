@@ -38,5 +38,19 @@
 
       seedDir "${./files/.config/qBittorrent}"      "$HOME/.config/qBittorrent"
       seedDir "${./files/.local/share/qBittorrent}" "$HOME/.local/share/qBittorrent"
+
+      # The seed above never overwrites, so merge these keys into the existing
+      # config (also in the seed for fresh installs): slower UI refresh, no
+      # LAN peer discovery multicast, no speed-graph sampling. Only while
+      # qBittorrent is closed, as it writes its config back on exit.
+      conf="$HOME/.config/qBittorrent/qBittorrent.conf"
+      # The running process is the wrapper's .qbittorrent-wrapped (comm
+      # ".qbittorrent-wr"), so match the command line.
+      if [ -f "$conf" ] && ! ${pkgs.procps}/bin/pgrep -u "$(id -u)" -f '(^|/)\.?qbittorrent(-wrapped)?( |$)' >/dev/null; then
+        ini=${pkgs.crudini}/bin/crudini
+        $DRY_RUN_CMD $ini --set "$conf" BitTorrent 'Session\RefreshInterval' 3000
+        $DRY_RUN_CMD $ini --set "$conf" BitTorrent 'Session\LSDEnabled' false
+        $DRY_RUN_CMD $ini --set "$conf" SpeedWidget Enabled false
+      fi
     '';
 }
