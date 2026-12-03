@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   # Default compatibility tool for all Steam titles (Steam > Settings >
@@ -41,24 +41,36 @@ let
   };
 in
 {
-  home.packages = [ pkgs.steam ];
+  config = lib.mkIf (lib.elem "gaming" config.dotfiles.bundles) {
+    home.packages = [ pkgs.steam ];
 
-  # Expose CachyOS Proton to Steam.
-  xdg.dataFile."Steam/compatibilitytools.d/proton-cachyos-x86_64-v3".source =
-    "${pkgs.proton-cachyos-x86_64-v3}/share/steam/compatibilitytools.d/proton-cachyos-x86_64-v3";
+    # stdout/stderr to /dev/null: Steam prints constantly and keeps its own
+    # logs in ~/.local/share/Steam/logs, so the journal copy is just writes.
+    # onlyOnAC: laptops don't start Steam when logging in on battery. Checked
+    # only at login; plugging in later doesn't start it.
+    dotfiles.autostart.steam = {
+      name = "Steam";
+      exec = "${pkgs.steam}/bin/steam -silent >/dev/null 2>&1";
+      onlyOnAC = true;
+    };
 
-  systemd.user.services.steam-set-default-proton = {
-    Unit = {
-      Description = "Set Steam's default compatibility tool";
-      # Steam is started by its XDG autostart entry (absent on laptops on
-      # battery, where Before= on it is a no-op).
-      Before = [ "app-steam@autostart.service" "xdg-desktop-autostart.target" ];
+    # Expose CachyOS Proton to Steam.
+    xdg.dataFile."Steam/compatibilitytools.d/proton-cachyos-x86_64-v3".source =
+      "${pkgs.proton-cachyos-x86_64-v3}/share/steam/compatibilitytools.d/proton-cachyos-x86_64-v3";
+
+    systemd.user.services.steam-set-default-proton = {
+      Unit = {
+        Description = "Set Steam's default compatibility tool";
+        # Steam is started by its XDG autostart entry (absent on laptops on
+        # battery, where Before= on it is a no-op).
+        Before = [ "app-steam@autostart.service" "xdg-desktop-autostart.target" ];
+      };
+      Service = {
+        Type = "oneshot";
+        ExecStart = lib.getExe setDefaultProton;
+      };
+      Install.WantedBy = [ "default.target" ];
     };
-    Service = {
-      Type = "oneshot";
-      ExecStart = lib.getExe setDefaultProton;
-    };
-    Install.WantedBy = [ "default.target" ];
   };
 }
 

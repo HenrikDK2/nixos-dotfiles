@@ -1,4 +1,4 @@
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 
 let
   tidalConfigScript = pkgs.writeShellScript "tidal-config" ''
@@ -23,13 +23,15 @@ let
   '';
 in
 {
-  home.packages = [
-    pkgs.tidal-hifi
-    pkgs.jq
-  ];
+  config = lib.mkIf (lib.elem "media" config.dotfiles.bundles) {
+    home.packages = [
+      pkgs.tidal-hifi
+      pkgs.jq
+    ];
 
-  home.activation.tidalConfig =
-    lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      $DRY_RUN_CMD ${tidalConfigScript}
-    '';
+    home.activation.tidalConfig =
+      lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        $DRY_RUN_CMD ${tidalConfigScript}
+      '';
+  };
 }

@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 {
   imports = [
@@ -7,13 +7,15 @@
     ./ffxi_backup
   ];
 
-  home.packages = with pkgs; [
-    gamescope
-    proton-cachyos-x86_64-v3
-    protontricks
-    protonplus
+  config = lib.mkIf (lib.elem "gaming" config.dotfiles.bundles) {
+    home.packages = with pkgs; [
+      gamescope
+      proton-cachyos-x86_64-v3
+      protontricks
+      protonplus
 
-    lsfg-vk
-    lsfg-vk-ui
-  ];
+      lsfg-vk
+      lsfg-vk-ui
+    ];
+  };
 }

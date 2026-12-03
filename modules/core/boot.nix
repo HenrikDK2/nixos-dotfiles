@@ -5,7 +5,6 @@
   boot.kernelPackages = pkgs.linux-cachyos-latest-lto-x86_64-v3;
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
-  boot.kernelModules = [ "ntsync" ];
   boot.loader.systemd-boot.memtest86.enable = true;
 
   # 5 s by default. The menu still shows, for 1 s; press any key to stop the
@@ -106,12 +105,6 @@
 
   # Mesa RADV Vulkan optimizations
   environment.sessionVariables = {
-    # Enable native Wayland support in Proton where supported.
-    PROTON_ENABLE_WAYLAND = "1";
-
-    # Enable Proton's WoW64 mode (64-bit and 32-bit Windows applications).
-    PROTON_USE_WOW64 = "1";
-
     # MESA_VK_WSI_PRESENT_MODE: latency.globalImmediatePresent in latency.nix
   };
 }
