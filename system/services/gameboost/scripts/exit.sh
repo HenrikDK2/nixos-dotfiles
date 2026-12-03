@@ -187,13 +187,16 @@ thaw_maintenance() {
 # loads everything anyway.
 restore_desktop() {
     local uid gid kind name
+    # Waits for a trim_desktop that is still running (see start.sh).
+    exec 8> "$DESKTOP.lock"
+    flock 8
     [ -f "$DESKTOP" ] || return 0
     {
         read -r uid gid
         while read -r kind name; do
             case $kind in
-                effect) as_user "$uid" "$gid" busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$name" ;;
-                kded) as_user "$uid" "$gid" busctl --user call org.kde.kded6 /kded org.kde.kded6 loadModule s "$name" ;;
+                effect) as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$name" ;;
+                kded) as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadModule s "$name" ;;
             esac >/dev/null 2>&1
         done
     } < "$DESKTOP"

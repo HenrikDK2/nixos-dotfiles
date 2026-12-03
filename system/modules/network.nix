@@ -1,4 +1,4 @@
-{ pkgs, lib, helpers, ... }:
+{ config, pkgs, lib, helpers, ... }:
 
 {
   networking.hostName = "nixos";
@@ -12,8 +12,8 @@
   networking.modemmanager.enable = false;
 
   # Desktops: no boot-time start. NetworkManager starts wpa_supplicant over
-  # D-Bus (the package's activation file points at this same unit) when it
-  # manages a Wi-Fi device; with Wi-Fi unmanaged below it never runs.
+  # D-Bus (the package's activation file points at this same unit) as soon as
+  # a Wi-Fi card or USB dongle needs it, so without Wi-Fi it never runs.
   # Laptops keep the stock boot-time start.
   systemd.services.wpa_supplicant.wantedBy =
     lib.mkIf (!helpers.isLaptop) (lib.mkForce [ ]);
@@ -22,9 +22,12 @@
   systemd.services.NetworkManager-dispatcher.wantedBy = lib.mkForce [ ];
 
   # Its only work here is an empty static resolvconf record, because
-  # networking.nameservers, search and domain are empty. Re-enable it if any
-  # of those get set.
-  systemd.services.network-local-commands.enable = lib.mkForce false;
+  # networking.nameservers, search and domain are empty; it comes back by
+  # itself if any of those get set. (Hand-written networking.localCommands
+  # would need this line removed.)
+  systemd.services.network-local-commands.enable = lib.mkIf
+    (with config.networking; nameservers == [ ] && search == [ ] && domain == null)
+    (lib.mkForce false);
 
   # Cloudflare first, then the DHCP servers. openresolv does this itself
   # (NetworkManager writes through it), so no dispatcher script runs on every
@@ -39,10 +42,6 @@
     # and waits 5 minutes (or a replug), which the old login script covered.
     settings.main."autoconnect-retries-default" = 0;
 
-    # Desktops are on Ethernet: no Wi-Fi scans, and wpa_supplicant is never
-    # D-Bus activated. Harmless without a Wi-Fi chip; drop this if a desktop
-    # ever needs Wi-Fi (a card or USB dongle), or it gets no connection.
-    unmanaged = lib.mkIf (!helpers.isLaptop) [ "type:wifi" ];
 
     plugins = with pkgs; [
       networkmanager-openvpn

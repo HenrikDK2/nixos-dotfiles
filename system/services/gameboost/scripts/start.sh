@@ -468,11 +468,11 @@ reclaim_idle_apps() {
         is_game_cg "${cg#/sys/fs/cgroup}" && continue   # the game and Steam's scope
         read -r cur 2>/dev/null < "$cg/memory.current" || continue
         ((cur > 64 * 1024 * 1024)) || continue
-        # 25% of the app's memory; MGLRU picks the coldest pages. EAGAIN when
-        # it can't reclaim that much is harmless. Kernels without the
-        # swappiness key reject the first write.
-        echo "$((cur / 4)) swappiness=200" > "$cg/memory.reclaim" 2>/dev/null ||
-            echo "$((cur / 4))" > "$cg/memory.reclaim" 2>/dev/null
+        # 25% of the app's memory; MGLRU picks the coldest pages, and
+        # swappiness=200 makes them anonymous memory (to zram) rather than
+        # the app's code. EAGAIN when it can't reclaim that much is harmless
+        # and not retried.
+        echo "$((cur / 4)) swappiness=200" > "$cg/memory.reclaim" 2>/dev/null
     done
 }
 
@@ -486,23 +486,29 @@ TRIM_EFFECTS=(shakecursor fullscreen maximize windowaperture dimscreen startupfe
 # loaded is recorded, so exit.sh loads exactly that and an effect turned off
 # in System Settings stays off. A record left by a run whose exit.sh never
 # ran is kept: the desktop is still trimmed and those parts now read as not
-# loaded. Stops once game mode has ended, so nothing is unloaded after
-# exit.sh read the record.
+# loaded. It runs in the background and gameboostd only stops start.sh
+# itself, so it can outlive the game: the lock makes exit.sh's
+# restore_desktop wait for it, and the FLAG checks stop it once game mode has
+# ended. An effect is recorded before it is unloaded, so a call that times
+# out but still happens is restored too (loading a loaded effect is harmless).
 trim_desktop() {
     local uid gid e r
+    exec 8> "$DESKTOP.lock"
+    flock 8
+    [ -f "$FLAG" ] || return 0
     [ -f "$DESKTOP" ] && return 0
     read -r uid gid < <(stat -c '%u %g' "/proc/$1" 2>/dev/null) || return 0
     ((uid >= 1000)) || return 0
     printf '%s %s\n' "$uid" "$gid" > "$DESKTOP"
     for e in "${TRIM_EFFECTS[@]}"; do
         [ -f "$FLAG" ] || return 0
-        r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s "$e")
+        r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s "$e")
         [[ $r == "b true" ]] || continue
-        as_user "$uid" "$gid" busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$e" >/dev/null 2>&1 &&
-            echo "effect $e" >> "$DESKTOP"
+        echo "effect $e" >> "$DESKTOP"
+        as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$e" >/dev/null 2>&1
     done
     [ -f "$FLAG" ] || return 0
-    r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user call org.kde.kded6 /kded org.kde.kded6 unloadModule s freespacenotifier)
+    r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 unloadModule s freespacenotifier)
     [[ $r == "b true" ]] && echo "kded freespacenotifier" >> "$DESKTOP"
 }
 

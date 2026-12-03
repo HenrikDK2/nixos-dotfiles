@@ -47,9 +47,9 @@
       CPUWeight = "idle";
       # Reclaim within the slice first instead of evicting the desktop's and
       # Steam's page cache. Throttles, never kills. Counts anonymous memory
-      # too, so on machines under ~16 GB use an absolute value such as "4G"
-      # that an evaluation (1.5-3 GB) still fits in.
-      MemoryHigh = "25%";
+      # too, so it is an absolute size that an evaluation (1.5-3 GB) still
+      # fits in on any machine; a percentage would throttle it on 8 GB.
+      MemoryHigh = "4G";
     };
   };
 

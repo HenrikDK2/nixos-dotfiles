@@ -8,7 +8,8 @@
   boot.kernelModules = [ "ntsync" ];
   boot.loader.systemd-boot.memtest86.enable = true;
 
-  # 5 s by default; hold a key during boot to get the menu.
+  # 5 s by default. The menu still shows, for 1 s; press any key to stop the
+  # countdown.
   boot.loader.timeout = 1;
 
   # probe-bcache runs for every block device, in the initrd and after.
@@ -71,10 +72,15 @@
     DefaultIPAccounting = false;
   };
 
-  # Empty here: no powerManagement boot/power-up commands, no lingering users,
-  # so both would only start a shell at every boot.
-  systemd.services.post-boot.enable = false;
-  systemd.services.linger-users.enable = false;
+  # Both only start a shell at every boot while they have nothing to do: no
+  # powerManagement boot/power-up/power-down commands, no lingering users.
+  # Each comes back by itself once its inputs are set.
+  systemd.services.post-boot.enable = lib.mkIf
+    (with config.powerManagement; bootCommands == "" && powerUpCommands == "" && powerDownCommands == "")
+    false;
+  systemd.services.linger-users.enable = lib.mkIf
+    (lib.all (u: u.linger == null) (lib.attrValues config.users.users))
+    false;
 
   # Desktop CPU performance governor
   # Keeps the CPU governor in performance mode to reduce frequency ramp-up delays.

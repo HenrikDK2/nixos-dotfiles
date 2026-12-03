@@ -106,9 +106,9 @@ in
         a higher real-time priority for the USB (xHCI) interrupt threads, so
         mouse and keyboard interrupts run before the other interrupt threads
         (all SCHED_FIFO 50 with threadirqs). Needs threadIrqs, which follows
-        this option, so the first time it is turned on the threads only exist
-        after a reboot. After that it applies on switch; turning it off puts
-        the threads back at 50 (and drops threadirqs at the next boot).
+        this option, so turning it on takes effect after the next reboot (the
+        threads only exist with threadirqs); turning it off puts the threads
+        back at 50 on switch and drops threadirqs at the next boot.
         Expected effect: microseconds, and only under heavy interrupt load'';
 
       priority = lib.mkOption {

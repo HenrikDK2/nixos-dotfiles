@@ -1,4 +1,4 @@
-{ lib, helpers, ... }:
+{ ... }:
 
 {
   programs.plasma.panels = [
@@ -32,7 +32,8 @@
               "org.kde.plasma.networkmanagement"
               "org.kde.plasma.notifications"
               "org.kde.plasma.volume"
-            ] ++ lib.optional helpers.isLaptop "org.kde.plasma.battery";
+              "org.kde.plasma.battery" # also the power-profile switcher and peripheral batteries
+            ];
 
             knownItems = [
               "org.kde.plasma.battery"

@@ -32,8 +32,8 @@ in
   # - kaccess: only forwards X11 bell events to KWin, so old X11/XWayland
   #   apps ringing the terminal bell are now silent.
   # - The document portal: exposes host files to Flatpak/Snap apps, and none
-  #   are installed. xdg-desktop-portal only logs "No document portal" once;
-  #   xdg-permission-store stays.
+  #   are installed. xdg-desktop-portal logs "Document portal fuse mount point
+  #   unknown" once at start and carries on; xdg-permission-store stays.
   # - Baloo (indexing is off, it only ran its ExecCondition) and the login
   #   sound.
   # - The login splash: a QML process animating while the autostart apps load.
@@ -50,20 +50,6 @@ in
     drkonqi-coredump-pickup.enable = false;
     # plasma-core.target wants it directly, so the timer mask alone isn't enough.
     drkonqi-coredump-cleanup.enable = false;
-
-    # Fewer fragmented glibc arenas in the two long-lived Plasma daemons. The
-    # units ship in share/systemd/user; asDropin keeps NixOS from writing a
-    # full unit that would shadow them.
-    plasma-plasmashell = {
-      overrideStrategy = "asDropin";
-      enableDefaultPath = false;
-      environment.MALLOC_ARENA_MAX = "2";
-    };
-    plasma-kded6 = {
-      overrideStrategy = "asDropin";
-      enableDefaultPath = false;
-      environment.MALLOC_ARENA_MAX = "2";
-    };
   };
   systemd.user.sockets.drkonqi-coredump-launcher.enable = false;
   systemd.user.paths.drkonqi-sentry-postman.enable = false;
@@ -114,16 +100,6 @@ in
     # No Qt5 apps installed.
     desktopManager.plasma6.enableQt5Integration = false;
     displayManager.plasma-login-manager.enable = true;
-  };
-
-  # plasma-workspace's kde-portals.conf has Settings=kde;gtk;, which keeps the
-  # GTK portal (GTK3 + dconf) running all session. Same file with KDE only;
-  # host GTK apps read kde-gtk-config's settings.ini anyway.
-  xdg.portal.config.kde = {
-    default = "kde";
-    "org.freedesktop.impl.portal.Settings" = "kde";
-    "org.freedesktop.impl.portal.Secret" = "kwallet";
-    "org.freedesktop.impl.portal.Notification" = "plasmanotify";
   };
 
   # The defaults add unifont, Noto CJK serif, FreeFont and TeX Gyre on top of
