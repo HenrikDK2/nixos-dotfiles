@@ -3,6 +3,7 @@
 {
   imports = [
     ./workspace.nix
+    ./display-fit.nix
     ./panels.nix
     ./input.nix
     ./kwin.nix

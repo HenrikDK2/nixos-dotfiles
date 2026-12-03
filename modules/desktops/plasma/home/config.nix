@@ -56,7 +56,6 @@ lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
     kactivitymanagerd-pluginsrc."Plugin-org.kde.ActivityManager.Resources.Scoring"."what-to-remember" = 2;
 
     kdeglobals.KDE.AnimationDurationFactor = 0.5;
-    kdeglobals.KScreen.ScaleFactor = 1.15;
 
     kwinrc = {
       Plugins = {
