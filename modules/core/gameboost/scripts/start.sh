@@ -343,10 +343,21 @@ disable_pcie_power_management() {
 # byte per syscall), and redirects stderr once. The glob stops at the PID
 # directories: with /stat appended, bash would stat every PID's file twice
 # before the read that opens it anyway (a vanished PID fails that read).
+# gameboost-tree (src/gameboost-tree.c) does the same walk with the same
+# output for about a sixth of the CPU; the loop runs when it is missing or
+# gives up (exit status 1, nothing printed).
 tree_pids() {
-    local pid line head rest ppid i
+    local pid line head rest ppid i out helper=${BASH_SOURCE[0]%/*}/gameboost-tree
     local -A kids=()
     TREE=()
+
+    # exec: no subshell of its own, which the walk would list (as one with a
+    # redirection would be).
+    if [ -x "$helper" ] && out=$(exec "$helper" "$@" 2>/dev/null); then
+        # shellcheck disable=SC2206 # one PID per line: digits only
+        TREE=($out)
+        return 0
+    fi
 
     for pid in /proc/[0-9]*; do
         # read returns 1 at EOF (no NUL in the file); line is still filled.
