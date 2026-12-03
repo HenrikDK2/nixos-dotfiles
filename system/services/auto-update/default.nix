@@ -5,7 +5,7 @@ let
   flakeDir =
     if pwd != "" && builtins.pathExists (pwd + "/flake.nix")
     then pwd
-    else "/etc/nixos";
+    else "/home/henrik/nixos";
 
   stamp = "/var/lib/generation-stamp";
 

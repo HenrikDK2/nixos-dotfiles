@@ -6,7 +6,12 @@ let
   gameboost = pkgs.stdenv.mkDerivation {
     name = "gameboost";
 
-    src = ./.;
+    # Only the C sources and hook scripts: edits to the Nix files don't
+    # rebuild the package.
+    src = lib.fileset.toSource {
+      root = ./.;
+      fileset = lib.fileset.unions [ ./src ./scripts ];
+    };
 
     dontConfigure = true;
 

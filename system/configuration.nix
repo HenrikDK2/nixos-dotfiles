@@ -20,14 +20,7 @@
     max-jobs = "auto";
     cores = 0;
 
-    # Binary cache
-    extra-substituters = [
-      "https://nixos-x86-64-v3-repo.cachix.org"
-    ];
-
-    extra-trusted-public-keys = [
-      "nixos-x86-64-v3-repo.cachix.org-1:5cNXpGpvFb1eY+WXd9Sm8wdBlU84lhyy8AWI5F1ySJs="
-    ];
+    # The x86-64-v3 binary cache is added by nixos-x86-64-v3-repo's module.
   };
 
   # Garbage collection
