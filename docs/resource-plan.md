@@ -1,6 +1,6 @@
 # CPU and RAM plan
 
-A plan for cutting the CPU time and RAM that this config spends on things nobody is using. It is now implemented; see [Status](#status) for what differs from the text below and what still needs a check on the machine. The rules it follows:
+A plan for cutting the CPU time and RAM that this config spends on things nobody is using. It is now implemented; see [Status](#status) for what differs from the text below and what still needs a check on the machine. A second pass, [Round 2](#round-2), covers areas the first one didn't. The rules it follows:
 
 - No application is replaced. Each one is trimmed to what it is used for here.
 - Anything that has to exist but is only needed now and then starts on demand (socket, D-Bus, path or timer activation, or a GameBoost hook) and stops again on its own. Nothing needs a manual step.
@@ -38,7 +38,6 @@ The final review of the implementation changed or dropped these items:
 
 Not implemented on purpose:
 
-- `steam_dev.cfg`: optional, and unverified.
 - GameBoost patterns built in Nix: saves one short bash process per boot, and would mean restructuring game detection.
 - LVM, the shutdown ramfs and the kvm blacklist: they wait for the checks on the machine listed below.
 
@@ -204,6 +203,8 @@ The unit has `User=henrik`, so systemd sets `HOME`. If it were unset, the test i
 Don't get the login saving by keeping `last_run_*` across activations instead. overrideConfig still strips the kdeglobals colour entries that plasma-manager doesn't mark persistent (`[Colors:Header]`, `[Colors:Complementary]`, and `ForegroundPositive` everywhere), and the `apply_themes` re-run is what puts them back.
 
 ### 1.5 Steam config patcher only when its config changed
+
+*Superseded by [R2.5](#r25-steam-default-proton-without-steam-config-nix): the patcher and its flake input are gone.*
 
 The patcher runs Python at every login. Stamp a hash of the config after a run that really patched:
 
@@ -511,7 +512,6 @@ Task-manager hover previews stay (decided). They cost nothing while a fullscreen
 | qBittorrent | Merge keys into the *existing* config with crudini, only while qBittorrent isn't running (below). The seed is copied with `cp -n`, so changes to it never arrive. | Fewer UI refresh timers, no LAN discovery multicast, no speed-graph sampling | Peer discovery on the LAN; the speed graph |
 | Zed | A Home Manager activation step merges `telemetry = { diagnostics = false; metrics = false; }; disable_ai = true; git.inline_blame.enabled = false;` into the mutable settings.json (the same merge `programs.zed-editor.userSettings` does, with the cached json5 reader). | git blame once per opened file and again 2 s after each edit; per-keystroke prediction requests; telemetry | Inline blame (still available as a command), AI features |
 | Steam | Autostart `Exec`: add `>/dev/null 2>&1` inside the `bash -c` quotes | journald writes for Steam's constant console output | Steam keeps its own logs in `~/.local/share/Steam/logs` |
-| Steam (optional) | `xdg.dataFile."Steam/steam_dev.cfg".text = "unShaderBackgroundProcessingThreads 4\n";` | Caps background fossilize_replay at 4 workers (each 100–500 MB) | Shader backlogs finish later. Undocumented Valve setting; whether Steam honours it is unverified. |
 
 Notes on the table:
 
@@ -890,6 +890,72 @@ Two more boot parameters remove per-event accounting. Each has an interaction:
 | `cgroup_disable=pressure` | Per-cgroup PSI updates on every context switch, for every ancestor cgroup (app scopes are 5–7 levels deep). About 0.3–1.5% of a core at gaming switch rates. `/proc/pressure` stays. | systemd-oomd is off, and nothing in the repo reads `*.pressure`. systemd's `MemoryPressureWatch=` falls back to the global `/proc/pressure/memory`, so journald, logind and the user manager still trim caches under pressure, just not per cgroup. |
 | `cgroup.memory=nokmem,nosocket` | Charging every slab object and socket buffer to a cgroup. 5–30 MB of per-object pointers, plus CPU per allocation. | Dentries and inodes created by nix-optimise and GC no longer count against `background.slice`'s `MemoryHigh` (2.12). Page cache still does. |
 
+## Round 2
+
+A second pass over areas round 1 didn't cover: system services, rebuild and boot, kernel and VM tunables, Plasma internals, graphics and gaming, apps in depth, audio and input, network and storage, and a file-by-file walk of the repo. Each area combined online research (upstream source, docs, trackers) with the evaluated config. An independent skeptic then tried to refute each idea and evaluated each change in a copy of the repo. Ideas that didn't survive are under [Considered and left out](#considered-and-left-out), so they aren't researched again. All figures are estimates.
+
+### R2.1 Kernel and memory
+
+| Change | Where | Saves | Loses |
+|---|---|---|---|
+| `sysctl.vm.mem_profiling=never` on the kernel command line. nixpkgs' common kernel config turns memory-allocation profiling on by default for kernels ≥ 6.10; CachyOS and Arch leave it off. | `system/modules/boot.nix` | About 0.2% of RAM in `page_ext` from boot (~32 MB on 16 GB) plus slab extension vectors (none at all with `cgroup.memory=nokmem`), and a counter update on every page and slab allocation | `/proc/allocinfo` reports nothing (only kernel developers read it) |
+| khugepaged `defrag` 0: collapses use free 2 MiB blocks only, without direct reclaim into zram or compaction | `system/modules/kernel-trim.nix` (the existing `thp-max-ptes` oneshot) | Under memory pressure only: khugepaged no longer pushes other apps into zram or migrates foreground pages to build a huge page | Fewer collapses on fragmented memory after long uptimes. Page-fault THP (`defrag` = `madvise`, latency.md) is unchanged. |
+| pipewire-pulse: `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576` | `system/modules/audio.nix` | 4–8 MB: each stream's 4 MiB ring buffer goes back to the kernel when the stream closes, and short streams (notification sounds) no longer cost a fully memset 4 MiB. glibc's sliding threshold otherwise moves them onto the heap after the first one is freed. | Nothing. pipewire-pulse starts no other programs, and its realtime thread never allocates. |
+| qBittorrent `Session\DiskQueueSize` = 64 MiB | `home/programs/downloads/qBittorrent` (crudini step and seed) | ~30 MB lower peak RSS while downloading. libtorrent 2.1 raised the default to 100 MiB (from 1 MiB). | 64 rather than 32 MiB keeps big pieces on fast links at full speed. |
+
+### R2.2 Boot, disks and local builds
+
+- **noatime that actually applies** (`system/modules/filesystems.nix`, new). `rootflags=noatime` never did anything: NixOS boots with `root=fstab`, and systemd-fstab-generator uses `rootflags` only for a `root=` device. The new module adds `noatime` to every ext4, btrfs, xfs and f2fs entry from the hardware configuration (vfat, tmpfs and bind mounts are untouched), and the kernel parameter is gone. Saves the once-a-day atime inode update for every file read on writable mounts (Steam library, browser and mail profiles, caches). `/nix/store` is read-only and never updated atime anyway.
+- **Performance governor without cpupower** (`system/modules/boot.nix`). `powerManagement.cpuFreqGovernor` installs cpupower, which nixpkgs builds from the kernel's own source tree. For the CachyOS kernel that tree is on no binary cache, so every kernel update (about weekly) downloaded the kernel source, unpacked and patched about 1.5 GB, and compiled cpupower. `cpu-governor.service` writes `performance` to the same sysfs files at the same point in boot. Lost: the `cpupower` command (`nix shell nixpkgs#linuxPackages.cpupower` when needed).
+- **Mesa shader cache 5 GB** (`system/modules/gpu.nix`, `MESA_SHADER_CACHE_MAX_SIZE`). The per-user cache is shared by the desktop, Faugus/umu games and Minecraft, and at the 1 GB default a large game evicts its own shaders and compiles them again on the next run. Steam games have their own per-game cache, for which Steam already sets 5G. Disk only; the cache index is a fixed 1.3 MB.
+
+### R2.3 Background helpers
+
+- **powerdevil without libddcutil** (`POWERDEVIL_NO_DDCUTIL=1`, a drop-in in `system/modules/desktop.nix`). libddcutil 3.0.2 keeps a display-recheck thread that wakes every 100 ms for the whole session (~10 wakeups/s outside games). DDC/CI brightness needs read/write `/dev/i2c-*`, which only `hardware.i2c` grants here, so it can't work anyway. The drop-in exists only while `hardware.i2c.enable` is false.
+- **Dolphin's FileManager1 daemon ends after 15 minutes** (drop-in in `system/modules/desktop.nix`). "Show in folder" from Firefox, Thunderbird, qBittorrent, Plasma notifications or the portal D-Bus-activates `dolphin --daemon`, which then never exits (10–25 MB private). Its windows run as their own app units and stay open. The next call starts it again. A Properties dialog opened through FileManager1 runs inside the daemon and closes with it.
+- **No duplicate reverse-path check** (`networking.firewall.checkReversePath = false`). The kernel already does loose reverse-path filtering (systemd's `50-default.conf` sets `rp_filter=2` per interface, and the kernel takes the higher of `all` and the interface). The nftables loose chain repeated it with a FIB lookup per received packet. IPv6 is off.
+- Both drop-ins are raw unit text (`systemd.user.units.<unit>`, `overrideStrategy = "asDropin"`). `systemd.user.services.<unit>.environment` on a unit shipped by a package would also set NixOS's default `PATH`, which the Dolphin daemon would pass to every window it opens.
+
+### R2.4 GameBoost
+
+- **Steam's web helper is paged out during Steam games.** Steam games run inside Steam's own cgroup, which 3.3's reclaim has to skip as a whole, so Steam's library/store/friends browser (`steamwebhelper`) kept 200–400 MB resident during every Steam game. 90 s after the game starts, at idle CPU priority, `pageout.py` moves only those processes' private anonymous memory to zram with `process_madvise(MADV_PAGEOUT)`. The game and the `steam` process (Steam Input) are never touched; non-Steam games are already covered by 3.3. Decided: yes. Loses: the first overlay open (Shift+Tab) or Steam notification afterwards can take a few hundred ms while pages come back. Adds python3 to GameBoost's path.
+- **NVMe stays out of deep power states during games for real.** The old step wrote the NVMe class device's runtime-PM files, which don't control APST. Now `pm_qos_latency_tolerance_us` is set to 0 per controller (APST off) and restored at exit; without a saved value, the boot default is written back. Latency, not CPU or RAM; decided: yes.
+
+### R2.5 Steam default Proton without steam-config-nix
+
+Decided: the `steam-config-nix` flake input and its Python patcher are gone. `steam-set-default-proton` (in `home/programs/gaming/steam.nix`, with `set-default-proton.awk`) writes only the default compatibility tool into `config.vdf`:
+
+- it runs at login, before Steam's autostart;
+- it writes again only when the value in `steam.nix` changes (a stamp holds the last written name), so a different default picked in Steam's settings stays until then;
+- it is skipped while Steam runs (Steam rewrites the file on exit) and before Steam's first start (no `config.vdf` yet), and retries at the next login;
+- a file with an unexpected layout is left as it is.
+
+This replaces 1.5. It saves the patcher's Python start at each config change and one flake input to fetch and evaluate.
+
+### R2.6 Fixes found on the way
+
+- **Tidal launcher override removed.** It was written to `~/.config/applications`, which no XDG launcher reads, so it never applied. Moving it to `~/.local/share/applications` would have turned on `--no-sandbox` for the first time (a security loss) and dropped the package launcher's icon, `tidal://` handler and window class. Tidal keeps starting exactly as before.
+- **Cursor:** `home.pointerCursor`'s `XCURSOR_*` variables only reach `hm-session-vars.sh`, which nothing sources here. That is left as it is, with a comment: exporting them would make KWin ignore the cursor chosen in System Settings.
+- **Firefox:** `gpuDecodesAv1` in `firefox.nix`. This GPU (RX 6000 or newer) decodes AV1, so nothing changes; set it to false on a GPU without AV1 decode.
+
+### R2.7 Check on the machine
+
+| Item | Check |
+|---|---|
+| Memory profiling | `cat /proc/sys/vm/mem_profiling` prints 0; `dmesg \| grep -i 'allocation profiling'` |
+| khugepaged | `cat /sys/kernel/mm/transparent_hugepage/khugepaged/defrag` prints 0 |
+| noatime | `findmnt -no TARGET,OPTIONS -t ext4,btrfs,xfs,f2fs` shows `noatime` |
+| Governor | `cat /sys/devices/system/cpu/cpufreq/policy*/scaling_governor`; `systemctl status cpu-governor` |
+| Firewall | `sudo nft list chain inet nixos-fw rpfilter` fails; `sysctl net.ipv4.conf.<nic>.rp_filter` prints 2 |
+| powerdevil | `systemctl --user show plasma-powerdevil -p Environment`; its thread list (`/proc/<pid>/task/*/comm`) loses the ddcutil threads |
+| Dolphin daemon | after a "Show in folder", `systemctl --user status plasma-dolphin` is active, and 15 min later inactive (not failed) |
+| pipewire-pulse | `grep -E 'VmRSS\|RssAnon' /proc/$(pgrep -x pipewire-pulse)/status` before and after a few notification sounds |
+| Steam helper page-out | 90 s into a Steam game, `grep VmSwap /proc/$(pgrep -o steamwebhelper)/status` grows |
+| NVMe | during a game, `cat /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us` prints 0, and after it the old value |
+| Steam default Proton | Steam → Settings → Compatibility shows CachyOS Proton; `journalctl --user -u steam-set-default-proton` |
+| Discord on Wayland | `xlsclients` with Discord open: if Discord isn't listed it already runs natively, and the "Discord on native Wayland" row below no longer applies |
+| btrfs (only if used) | `findmnt -t btrfs -no TARGET,OPTIONS`: see the btrfs row in [Settings only the apps can change](#settings-only-the-apps-can-change) |
+
 ## Decided
 
 All decisions from the review, and where they went:
@@ -916,20 +982,31 @@ All decisions from the review, and where they went:
 | Discord flags | None; nothing compiled from source | Later |
 | LACT headless daemon | Skip for now | Later |
 | Firefox extensions (DuckDuckGo Privacy Essentials, ClearURLs) | Don't touch | Considered and left out |
+| Round 2: memory, boot/disk, background helper and fix groups | All applied | R2.1–R2.3, R2.6 |
+| Steam web helper page-out during Steam games | Yes | R2.4 |
+| GameBoost NVMe step | Fix it | R2.4 |
+| steam-config-nix | Replace with an own script that only sets the default Proton | R2.5 |
+| lsfg-vk and its UI (built locally) | Keep both | Considered and left out |
+| fish completions generated at build | Keep | Considered and left out |
+| Firefox AV1 | Stays on (RX 6000 or newer decodes it); a switch is added | R2.6 |
+| Proton-CachyOS as a fixed-output download in the v3 repo | Not now: the v3 repo is being updated | Later |
 
 ## Settings only the apps can change
 
 None of these can be set from Nix:
 
 - **Steam:**
-  - Settings → Interface → turn off GPU-accelerated web views (one CEF GPU process, 80–150 MB).
+  - Settings → Interface → turn off GPU-accelerated web views. The CEF GPU process stays (it switches to software compositing), so this saves tens of MB, and the Steam UI and overlay are then drawn by the CPU.
   - Library → Low Performance Mode.
   - Turn off Remote Play and Game Recording if unused.
   - Turn the overlay off per game where it isn't used (100–200 MB per game).
 - **Discord:**
+  - Voice & Video → noise suppression "Standard" instead of Krisp, if the difference isn't audible to you (Krisp runs a neural network on the CPU for every call).
   - Activity Privacy → stop sharing detected activities. This stops the periodic process-list scan.
   - Accessibility → reduced motion, no GIF autoplay, no animated emoji.
 - **Firefox:** check `about:support` that VA-API video decoding is active.
+- **Mouse:** an 8 kHz report rate costs interrupts and compositor wake-ups on every movement; 2–4 kHz in the mouse's own tool cuts that. latency.md leaves the rate to you.
+- **btrfs (only if `findmnt -t btrfs` lists a mount):** `compress=zstd:1` instead of `compress-force`, no `autodefrag`, and quotas off (`btrfs quota disable`) unless snapshots need them. These live in the hardware configuration, outside this repo.
 
 ## Check on the machine before applying
 
@@ -990,7 +1067,7 @@ Undo: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the
 | Dropping the DuckDuckGo Privacy Essentials and ClearURLs extensions | Decided: the Firefox extensions stay as they are. |
 | Firefox Fission off | The largest Firefox RAM win, but it removes site isolation (Spectre-class protection). |
 | Replacing Discord with OpenAsar/Vencord, or Steam with another client | Replaces applications. |
-| Discord on native Wayland (`NIXOS_OZONE_WL`) | `XwaylandEavesdropsMouse` suggests X11 push-to-talk on mouse buttons, which native Wayland would break. |
+| Discord on native Wayland (`NIXOS_OZONE_WL`) | `XwaylandEavesdropsMouse` suggests X11 push-to-talk on mouse buttons, which native Wayland would break. Round 2: Electron 38 and later choose Wayland on their own, so Discord may already be native; see R2.7. |
 | Stopping lactd after applying | It resets the GPU when it exits and re-applies after resume. |
 | `rtkit --no-canary` | Saves 0.2 wakeups/s but loses the runaway-RT-thread watchdog. |
 | `TimerSlackNSec` on idle daemons | No measurable CPU change. |
@@ -1002,6 +1079,16 @@ Undo: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the
 | Lazy RCU, `nohz_full`, `tsc=reliable` | Extra kthreads, latency risk, or negligible. |
 | HM as a user service at login | Would run the activation, and the plasma-manager re-runs it causes, in parallel with Plasma startup at every login. |
 | Safe Browsing off | Loses malware protection. |
+| `steam_dev.cfg` `unShaderBackgroundProcessingThreads` (round 1, optional) | Steam already defaults to a quarter of the CPUs and pauses shader processing while a game runs. |
+| userborn instead of the Perl user setup | Tens of ms per boot, still experimental, and a rollback past it can leave new UIDs behind. |
+| `programs.fish.generateCompletions = false` | Decided: kept. About a CPU-minute per nixpkgs update, but ~120 commands would lose option completions. |
+| Dropping lsfg-vk or its UI | Decided: both kept, although both build locally (~2.3 CPU-minutes per update). |
+| Discord VA-API flags | Small gain, risk of video glitches, and it changes Discord's launch flags (declined in round 1). |
+| Steam `-cef-disable-gpu`, global overlay off, shader pre-caching off, freezing fossilize | Visible losses, or Steam's watchdog kills a frozen fossilize. |
+| Paging out the main `steam` process | It runs Steam Input; only the web helpers are paged out (R2.4). |
+| BBR/fq, NIC coalescing and offloads, conntrack notrack, a local DNS cache, `/tmp` on tmpfs, `lazytime`, ext4 `commit` | Defaults already fit, or no CPU/RAM gain on a desktop. |
+| pipewire-pulse `pulse.idle.timeout`, resampler quality, `quantum-limit` | Reverted upstream, or audible. |
+| etc overlay, `nixos-init`, a different initrd compressor | Hides `/etc/nixos`, experimental, or no measurable gain. |
 
 ## Later: needs building from source
 
@@ -1012,6 +1099,10 @@ Nothing in this list is part of the plan. Each would mean a local build, so they
 | LACT headless daemon (daemon from a `--no-default-features` build, GUI unchanged) | 5–15 MB in lactd | A local Rust build at every lact update; not cached |
 | Look clipboard poll: remove `linows_backend::clipboard::start_monitor();` (or raise `POLL_MS` from 500 to 2000) in the v3 repo's lookapp override | 2 wakeups/s in Look, plus 2 clipboard transfers/s in whichever app owns the clipboard | Patching Look's source means rebuilding it |
 | A slimmer CachyOS kernel config (drop unused drivers and debug options) | Smaller kernel and initrd, less boot work | A full kernel build at every kernel update |
+| pipewire-pulse: 1–2 MiB ring buffers for playback and record streams (uploads keep 4 MiB) | 2–3 MiB per open stream | A patched pipewire build |
+| Kernel: `MEM_ALLOC_PROFILING` off, `MODULE_COMPRESS_ZSTD` | The boot parameter (R2.1) already turns profiling off; this would drop the rest | A kernel config change, in the v3 repo |
+| Proton-CachyOS as a fixed-output download in the v3 repo | ~50 s of CPU and 1.6 GB written per stdenv update | Decided: later, while the v3 repo is being updated |
+| NetworkManager without unused VPN/plugin support | A few MB | A rebuilt NetworkManager |
 | Discord flags (`--js-flags=--optimize-for-size --renderer-process-limit=1`; `--disable-gpu`) | 30–80 MB; `--disable-gpu` another 80–200 MB | Declined. Kept for reference: it would go into the 2.7 overlay's `.override { commandLineArgs = …; }`, which only changes the wrapper. |
 
 ## Rough total
@@ -1029,5 +1120,11 @@ Phase 3, during games only:
 - background apps on idle CPU;
 - 0.3–0.7 GB of cold app memory moved to zram while loading;
 - maintenance frozen.
+
+Round 2:
+
+- **RAM:** 4–8 MB in pipewire-pulse, ~32 MB of `page_ext` on 16 GB, the Dolphin daemon's 10–25 MB after use, and 200–400 MB of Steam's web helper in zram during Steam games.
+- **Background:** ~10 wakeups/s fewer in powerdevil, no FIB lookup per received packet, no atime writes.
+- **Rebuilds:** no local cpupower build per kernel update, and one flake input fewer.
 
 All of these are estimates until measured as above.
