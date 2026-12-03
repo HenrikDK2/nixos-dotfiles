@@ -25,8 +25,7 @@
     "split_lock_detect=off"         # Disable split-lock detection (avoids performance penalties or crashes on CPUs supporting this feature)
     "rfkill.default_state=1"        # Set wireless device killswitch state to enabled by default (allows radios to start enabled)
     "rfkill.master_switch_mode=2"   # Configure rfkill master switch behavior; mode 2 controls how hardware/software radio blocks interact
-    "amdgpu.msi=1"                  # Enable Message Signaled Interrupts (MSI) for AMD GPUs; can improve interrupt handling/stability
-    "nvidia.NVreg_EnableMSI=1"      # Enable MSI interrupts for NVIDIA drivers; may improve GPU interrupt performance/stability
+    # amdgpu.msi, nvidia.NVreg_EnableMSI and amdgpu.audio: hardware/gpu.nix
     "nowatchdog"                    # Disable kernel watchdog timers
     "nmi_watchdog=0"                # Disable the NMI watchdog (hardware-based kernel lockup detector)
     "module_blacklist=iTCO_wdt"     # Prevent loading Intel TCO watchdog driver module
@@ -44,11 +43,10 @@
     # threadirqs: latency.threadIrqs in latency.nix
   ]
 
-  # Desktops only: laptops keep HDMI/DP audio from an AMD GPU, and staggered
-  # spin-up handling only matters for desktops with several SATA drives.
+  # Desktops only: staggered spin-up handling only matters for desktops with
+  # several SATA drives.
   ++ lib.optionals (config.dotfiles.hardware.formFactor != "laptop") [
     "libahci.ignore_sss=1"          # Ignore the AHCI staggered spin-up flag, so all SATA drives spin up at once (faster boot)
-    "amdgpu.audio=0"                # Disable AMD GPU HDMI/DisplayPort audio support
   ];
 
   # Blacklist common Intel and AMD hardware watchdog drivers
