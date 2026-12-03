@@ -1,12 +1,15 @@
-{ helpers, lib, ... }:
+{ osConfig, lib, ... }:
 
 let
   addonUrl = name:
     "https://addons.mozilla.org/firefox/downloads/latest/${name}/latest.xpi";
 
-  # RX 6000 and newer decode AV1 in hardware. Set to false on GPUs without
-  # AV1 decode (RX 5000, Vega, Raven/Renoir APUs; check for AV1 in `vainfo`).
-  gpuDecodesAv1 = true;
+  # Assumes a current GPU generation, all of which decode AV1 in hardware:
+  # AMD RX 6000 and newer, NVIDIA RTX 30 and newer, Intel 11th gen (Xe) and
+  # newer. Older ones (RX 5000, Vega, Raven/Renoir APUs, GTX/RTX 20, Intel
+  # 10th gen and older) don't; set this to false there (check for AV1 in
+  # `vainfo`). With no GPU detected, AV1 is turned off as for those.
+  gpuDecodesAv1 = osConfig.dotfiles.hardware.gpu != [ ];
 in
 {
   programs.firefox = {
@@ -34,7 +37,7 @@ in
       # Desktops only: no detectportal.firefox.com requests at startup and on
       # every network change. Laptops keep Firefox's default (on, not locked)
       # so hotel/cafe Wi-Fi login pages are still detected.
-      CaptivePortal = lib.mkIf (!helpers.isLaptop) false;
+      CaptivePortal = lib.mkIf (osConfig.dotfiles.hardware.formFactor != "laptop") false;
 
       # Block every AI feature (sidebar chatbot, link-preview summaries, smart
       # tab groups, PDF alt text, speech recognition), so no models are

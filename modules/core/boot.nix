@@ -1,5 +1,5 @@
 
-{ config, pkgs, lib, helpers, ... }:
+{ config, pkgs, lib, ... }:
 
 {
   boot.kernelPackages = pkgs.linux-cachyos-latest-lto-x86_64-v3;
@@ -46,7 +46,7 @@
 
   # Desktops only: laptops keep HDMI/DP audio from an AMD GPU, and staggered
   # spin-up handling only matters for desktops with several SATA drives.
-  ++ lib.optionals (!helpers.isLaptop) [
+  ++ lib.optionals (config.dotfiles.hardware.formFactor != "laptop") [
     "libahci.ignore_sss=1"          # Ignore the AHCI staggered spin-up flag, so all SATA drives spin up at once (faster boot)
     "amdgpu.audio=0"                # Disable AMD GPU HDMI/DisplayPort audio support
   ];
@@ -88,7 +88,7 @@
   # Set by this oneshot instead of powerManagement.cpuFreqGovernor, which
   # pulls in cpupower: built locally from the patched CachyOS kernel source
   # at every kernel update, as no binary cache has it.
-  systemd.services.cpu-governor = lib.mkIf (!helpers.isLaptop) {
+  systemd.services.cpu-governor = lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") {
     description = "CPU frequency governor: performance";
     wantedBy = [ "multi-user.target" ];
     after = [ "systemd-modules-load.service" ];
