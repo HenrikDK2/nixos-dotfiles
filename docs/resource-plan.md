@@ -887,28 +887,7 @@ All decisions from the review, and where they went:
 | zram algorithm | Keep zstd | Considered and left out |
 | Discord flags | None; nothing compiled from source | Later |
 | LACT headless daemon | Skip for now | Later |
-
-### Still open
-
-The final completeness pass found one more visible trade-off. It is not applied until decided:
-
-| Option | Gain | Cost |
-|---|---|---|
-| **Drop the DuckDuckGo Privacy Essentials and ClearURLs Firefox extensions** (uBlock Origin stays) | 30–80 MB (est.) in the extension process. Removes DDG's 3 content scripts injected into every frame at page start, and two extra blocking request listeners that run on every request. uBO's lists, Enhanced Tracking Protection and Firefox's built-in query stripping cover the same ground. | Loses DDG Email Protection, its cookie-popup clicking, autofill and privacy dashboard. ClearURLs' longer parameter list becomes Firefox's built-in one. DuckDuckGo search must then be set in Nix, because today the extension sets it; `search.force` also replaces hand-added engines. |
-
-```nix
-# home/programs/desktop/firefox.nix, only if chosen
-policies.ExtensionSettings = {   # replace the two force_installed entries
-  "jid1-ZAdIEUB7XOzOJw@jetpack".installation_mode = "blocked";             # DDG Privacy Essentials
-  "{74145f27-f039-47ce-a470-a662b129930a}".installation_mode = "blocked";  # ClearURLs
-};
-profiles.default.search = { force = true; default = "ddg"; };   # required, see above
-profiles.default.settings = {
-  "privacy.query_stripping.enabled" = true;
-  "privacy.query_stripping.enabled.pbmode" = true;
-  "privacy.globalprivacycontrol.enabled" = true;
-};
-```
+| Firefox extensions (DuckDuckGo Privacy Essentials, ClearURLs) | Don't touch | Considered and left out |
 
 ## Settings only the apps can change
 
@@ -978,6 +957,7 @@ Undo: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the
 | Trimming Kickoff's KRunner plugins | No idle cost: they only work while you type in Kickoff, and leave nothing running. |
 | CPU on `balanced` outside games | latency.md keeps `performance` on purpose, and it is an energy item, not CPU time or RAM. |
 | Per-unit `MemoryHigh` instead of the slice | It would leave the upgrade's page cache unbounded, which is the main thing the slice limit protects against. |
+| Dropping the DuckDuckGo Privacy Essentials and ClearURLs extensions | Decided: the Firefox extensions stay as they are. |
 | Firefox Fission off | The largest Firefox RAM win, but it removes site isolation (Spectre-class protection). |
 | Replacing Discord with OpenAsar/Vencord, or Steam with another client | Replaces applications. |
 | Discord on native Wayland (`NIXOS_OZONE_WL`) | `XwaylandEavesdropsMouse` suggests X11 push-to-talk on mouse buttons, which native Wayland would break. |
