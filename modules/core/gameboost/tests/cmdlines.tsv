@@ -1,6 +1,7 @@
 # Detection regression corpus for `gameboostd -t` (checked at build time).
 # EXPECT<TAB>CMDLINE, EXPECT one of: game, excluded (a game pattern matched
-# but an exclusion vetoed it), none (no game pattern matched). CMDLINE is the
+# but an exclusion vetoed it), ignored (a game whose AppId= is a non-game app
+# in patterns.nix), none (no game pattern matched). CMDLINE is the
 # command line as gameboostd sees it: arguments joined by single spaces.
 
 # Steam reaper: native, Proton, a launcher target (kept: reapers only see the
@@ -9,6 +10,13 @@ game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=570 -- /hom
 game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1245620 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point --verb=waitforexitandrun -- /home/u/.local/share/Steam/steamapps/common/Proton - Experimental/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/ELDEN RING/Game/start_protected_game.exe
 game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=377160 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton 9.0 (Beta)/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/Fallout 4/Fallout4Launcher.exe
 none	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=228980 Install=1 -- /home/u/.local/share/Steam/steamapps/common/Steamworks Shared/_CommonRedist/vcredist/2022/VC_redist.x64.exe /q
+# Steam apps that are not games (patterns.nix nonGameAppIds). The Proton
+# child has no AppId= of its own: the daemon reads SteamGameId from its
+# environment, which -t can't, so it classifies as a game here.
+ignored	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=431960 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton - Experimental/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/wallpaper_engine/launcher.exe
+ignored	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=365670 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Blender/blender
+game	/home/u/.local/share/Steam/steamapps/common/Proton - Experimental/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/wallpaper_engine/wallpaper64.exe
+game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=4319600 -- /home/u/.local/share/Steam/steamapps/common/Other/game.x86_64
 # Install scripts in a reaper session of their own (first start of a game).
 excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1091500 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/SteamLinuxRuntime_soldier/_v2-entry-point --verb=waitforexitandrun -- /home/u/.local/share/Steam/steamapps/common/Proton 7.0/proton waitforexitandrun /home/u/.local/share/Steam/legacycompat/iscriptevaluator.exe --get-current-step 1091500
 excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1091500 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton 7.0/proton waitforexitandrun C:\Program Files (x86)\Steam\legacycompat\iscriptevaluator.exe --get-current-step 1091500
@@ -59,3 +67,14 @@ excluded	/home/u/Games/run.sh /home/u/Games/a.x86_64
 none	bash /home/u/Games/start.sh /home/u/Games/a.x86_64
 none	yay -S foo
 none	/usr/bin/python3 /home/u/.local/bin/umu-run /home/u/Games/x/game
+
+# The name shown when Steam has none (exe= in the flag): the launch target,
+# past Steam's wrappers, up to its .exe or native suffix (paths have spaces),
+# cut at a character boundary.
+game=dota.sh	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=570 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/dota 2 beta/game/dota.sh +engine_experimental
+game=start_protected_game.exe	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1245620 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point --verb=waitforexitandrun -- /home/u/.local/share/Steam/steamapps/common/Proton - Experimental/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/ELDEN RING/Game/start_protected_game.exe
+game=hollow_knight.x86_64	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=367520 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Hollow Knight/hollow_knight.x86_64
+game=hollow_knight.x86_64	/home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Hollow Knight/hollow_knight.x86_64
+game=game.x86_64	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=377161 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/x/game.x86_64 -- -novid
+game=Game.x86_64	/home/u/Games/Some Game/Game.x86_64 -windowed
+game=日本語日本語日本語日本語日本語日本語日本語	Z:/Games/日本語日本語日本語日本語日本語日本語日本語日本語.exe

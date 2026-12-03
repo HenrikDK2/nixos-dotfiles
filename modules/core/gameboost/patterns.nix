@@ -128,9 +128,37 @@ let
     "^[^ ]*\\.sh( |$)"
     "^([^ ]*/)?(ba|da)?sh( -[^ ]+)* [^ ]*\\.sh( |$)"
   ];
+  # Steam apps that are not games: they launch through Steam's reaper like
+  # any game and stay resident, so they would hold game mode (and its CUPS
+  # stop, maintenance freeze and upgrade deferral) for as long as they run.
+  # The id is matched on the reaper's AppId= and, for its children (Proton's
+  # .exe), on SteamGameId in their environment. SteamVR is a game host and
+  # not listed.
+  nonGameAppIds = [
+    431960 # Wallpaper Engine
+    365670 # Blender
+    1905180 # OBS Studio
+    280680 # Krita
+    431730 # Aseprite
+    404790 # Godot Engine
+    629520 # Soundpad
+    993090 # Lossless Scaling (runs alongside games, which are detected on their own)
+  ];
+
+  # Environment variables that mark a game launch the command line doesn't
+  # show. Checked only for programs outside the system (not in the store,
+  # the system profile or /usr) whose command line is no game.
+  envMarkers = [
+    "LUTRIS_GAME_UUID" # Lutris, every game it starts
+    "HEROIC_APP_NAME" # Heroic, every game it starts
+  ];
+  # Variables whose value must itself be a game by the patterns above.
+  envGameMarkers = [
+    "APPIMAGE" # the .AppImage file: its unpacked binary has a command line of its own
+  ];
 in
 {
-  inherit slashTolerant;
+  inherit slashTolerant nonGameAppIds envMarkers envGameMarkers;
   game = join games;
   exclude = join excludes;
   reaperExclude = join reaperExcludes;

@@ -37,6 +37,12 @@ let
     }
     EOF
     $CC -O2 game.c -o "$out/Games/Fake/Fake.x86_64"
+    # Sleeps for its last argument: a stand-in for Steam's reaper
+    # ("reaper SteamLaunch AppId=N -- TARGET..."), and for programs run with
+    # a launcher's environment marker.
+    mkdir -p "$out/Steam/ubuntu12_32"
+    printf '#include <stdlib.h>\n#include <unistd.h>\nint main(int c, char **v) { sleep(atoi(v[c - 1])); return 0; }\n' > reaper.c
+    $CC -O2 reaper.c -o "$out/Steam/ubuntu12_32/reaper"
   '';
 in
 pkgs.testers.runNixOSTest {
@@ -78,6 +84,7 @@ pkgs.testers.runNixOSTest {
     import time
 
     game = "${fakeGame}/Games/Fake/Fake.x86_64"
+    reaper = "${fakeGame}/Steam/ubuntu12_32/reaper"
     exit_sh = "${nodes.machine.systemd.services.gameboost.serviceConfig.ExecStopPost}".split(" -R ")[1]
     runs = [0]
 
@@ -320,5 +327,35 @@ pkgs.testers.runNixOSTest {
         )
         machine.wait_until_fails("test -e /run/gameboost/state", timeout=60)
         machine.succeed("grep -qx original /tmp/gb-recovery")
+
+    with subtest("the flag names the Steam game"):
+        machine.succeed(
+            f"su alice -c '{reaper} SteamLaunch AppId=570 -- Z:/Games/Dota/dota2.exe 600' >/dev/null 2>&1 &"
+        )
+        wait_game_mode()
+        machine.succeed("grep -qx appid=570 /run/gameboost/running.flag")
+        machine.succeed("grep -qx exe=dota2.exe /run/gameboost/running.flag")
+        machine.succeed("pkill -f 'AppId=57[0] '")
+        wait_normal_mode()
+
+    with subtest("a Steam app that is not a game doesn't start game mode"):
+        detected = journal_count("Detected game process")
+        machine.succeed(
+            f"su alice -c '{reaper} SteamLaunch AppId=431960 -- Z:/Steam/wallpaper_engine/launcher.exe 600' >/dev/null 2>&1 &"
+        )
+        machine.wait_until_succeeds("pgrep -f 'AppId=43196[0] '")
+        time.sleep(5)
+        assert journal_count("Detected game process") == detected, "Wallpaper Engine started game mode"
+        machine.fail("test -f /run/gameboost/running.flag")
+        machine.succeed("pkill -f 'AppId=43196[0] '")
+
+    with subtest("a game known only by its launcher's environment marker is detected"):
+        # Outside the store, as a Lutris or Heroic game is.
+        machine.succeed(f"cp {reaper} /tmp/tool")
+        machine.succeed("su alice -c 'LUTRIS_GAME_UUID=test /tmp/tool 600' >/dev/null 2>&1 &")
+        wait_game_mode()
+        machine.succeed("grep -qx exe=tool /run/gameboost/running.flag")
+        machine.succeed("pkill -xf '/tmp/tool 600'")
+        wait_normal_mode()
   '';
 }

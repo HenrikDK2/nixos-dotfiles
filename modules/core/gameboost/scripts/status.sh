@@ -10,20 +10,27 @@ if [[ ! -e $flag ]]; then
     exit 0
 fi
 
-pid='' since='' appid='' cmd=''
+pid='' since='' appid='' exe='' cmd=''
 while IFS='=' read -r key value; do
     case $key in
         pid) pid=$value ;;
         since) since=$value ;;
         appid) appid=$value ;;
+        exe) exe=$value ;;
         cmd) cmd=$value ;;
     esac
 done < "$flag"
+
+# game_name, from the package (default.nix puts its path in STEAM_SH).
+# shellcheck source=/dev/null
+. "$STEAM_SH"
 
 echo "GameBoost: game mode"
 if [[ $since =~ ^[0-9]+$ ]]; then
     echo "  since:    $(date -d "@$since" '+%F %T') ($(((EPOCHSECONDS - since) / 60)) min)"
 fi
+owner=$(stat -c %u "/proc/$pid" 2>/dev/null) || owner=$UID
+game_name "$owner" "$appid" "$exe" && echo "  game:     $REPLY"
 if [[ $pid =~ ^[0-9]+$ ]]; then
     if [[ -d /proc/$pid ]]; then alive=running; else alive=gone; fi
     echo "  tracking: PID $pid ($alive)"

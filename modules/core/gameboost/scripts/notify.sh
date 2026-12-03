@@ -1,7 +1,10 @@
 #!/bin/bash
 
 # Desktop notification for the active graphical session's user.
-# usage: notify.sh MESSAGE   (called by gameboostd on mode switches)
+# usage: notify.sh MESSAGE [APPID EXE]   (called by gameboostd on mode switches)
+#
+# With APPID and EXE, the game is named after the message: Steam's name for
+# APPID (from the user's Steam libraries), else EXE.
 #
 # "Switching to power-saving mode" replaces the earlier "performance mode"
 # notification instead of stacking under it: the notification id is kept in
@@ -14,10 +17,17 @@ readonly ID_FILE=/run/gameboost/notify-id
 # as_user, shared by the hook scripts.
 # shellcheck source=session.sh
 . "${BASH_SOURCE[0]%/*}/session.sh"
+# game_name, shared with gameboost-status.
+# shellcheck source=steam.sh
+. "${BASH_SOURCE[0]%/*}/steam.sh"
+
+APPID=${2-} EXE=${3-}
 
 # send UID GID MESSAGE
 send() {
-    local uid=$1 gid=$2 owner id old_uid old_owner old_id replace=()
+    local uid=$1 gid=$2 msg=$3 owner id old_uid old_owner old_id replace=()
+
+    [[ -n $APPID$EXE ]] && game_name "$uid" "$APPID" "$EXE" && msg="$msg: $REPLY"
 
     # "exec 2>/dev/null;" rather than a trailing redirection: bash then runs
     # the command in the $(...) subshell itself, without a second fork.
@@ -34,13 +44,15 @@ send() {
     # --transient: kept out of the notification history. Bounded: gameboostd
     # gives this script 5 s, and a hung notification server must not take
     # them all.
+    # notify-send decodes backslash escapes in the body (g_strcompress): a
+    # game name's backslashes stay literal.
     id=$(as_user "$uid" "$gid" timeout -k 1 3 notify-send --print-id --transient --expire-time=3000 \
-        --app-name=GameBoost "${replace[@]}" GameBoost "$3")
+        --app-name=GameBoost "${replace[@]}" GameBoost "${msg//\\/\\\\}")
 
     if [[ -n $owner && $id =~ ^[0-9]+$ ]]; then
         printf '%s %s %s\n' "$uid" "$owner" "$id" > "$ID_FILE.tmp" && mv -f "$ID_FILE.tmp" "$ID_FILE"
     fi
-    echo "Notification sent: $3"
+    echo "Notification sent: $msg"
 }
 
 # notify_block MESSAGE: notify the session's user if the session read by

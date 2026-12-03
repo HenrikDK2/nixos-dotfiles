@@ -1,6 +1,7 @@
 /* gameboostd: event-driven game detector for GameBoost.
  *
- *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] [-X REAPER_EXCLUDE_ERE] -d SCRIPT_DIR [-f FLAG_FILE]
+ *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] [-X REAPER_EXCLUDE_ERE]
+ *              [-I APPID,...] [-e VAR,...] [-E VAR,...] -d SCRIPT_DIR [-f FLAG_FILE]
  *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -1     one scan, print matches
  *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -n     validate patterns, exit
  *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -t     classify stdin lines
@@ -26,6 +27,10 @@
  *
  * Fallbacks: no proc connector (e.g. non-root, container) -> full scan every
  * FALLBACK_MS; no pidfd_open (< Linux 5.3) -> kill(pid, 0) every FALLBACK_MS.
+ *
+ * Besides the command line: -I lists Steam apps that are not games (their
+ * launches match like any Steam launch), and -e/-E environment variables that
+ * mark a game launch the command line doesn't show (see "Identity").
  *
  * Matching: each top-level alternative of the ERE is compiled separately and
  * lazily, and gated by a literal it must contain (memmem). glibc builds its
@@ -495,6 +500,277 @@ static ssize_t read_cmdline(pid_t pid, char *buf, char **out) {
   return n;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Identity, non-game apps and launch markers                                */
+/* ------------------------------------------------------------------------- */
+
+#define ENV_MAX (16 * 1024) /* bytes of /proc/PID/environ examined */
+#define EXE_MAX 64
+
+/* N of the first "AppId=N" (Steam's reaper), or 0. 64-bit: the ids of
+ * non-Steam shortcuts are. */
+static uint64_t appid_in(const char *s, size_t n) {
+  static const char key[] = "AppId=";
+  const char *p = memmem(s, n, key, sizeof key - 1), *e = s + n;
+  uint64_t v = 0;
+  if (!p)
+    return 0;
+  for (p += sizeof key - 1; p < e && *p >= '0' && *p <= '9'; ++p) {
+    unsigned d = (unsigned)(*p - '0');
+    if (v > (UINT64_MAX - d) / 10)
+      return 0;
+    v = v * 10 + d;
+  }
+  return v;
+}
+
+/* /proc/PID/environ, one read of at most ENV_MAX - 1 bytes, NUL-terminated.
+ * Returns its length, or -1. */
+static ssize_t read_environ(pid_t pid, char *buf) {
+  char path[32];
+  snprintf(path, sizeof path, "%d/environ", (int)pid);
+  int fd = openat(procfd, path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0)
+    return -1;
+  ssize_t n;
+  do
+    n = read(fd, buf, ENV_MAX - 1);
+  while (n < 0 && errno == EINTR);
+  close(fd);
+  if (n < 0)
+    return -1;
+  buf[n] = '\0';
+  return n;
+}
+
+/* The value of the variable NAME= (nl bytes with the '=') in an environ
+ * block, or NULL. */
+static const char *env_value(const char *env, size_t n, const char *name,
+                             size_t nl) {
+  for (const char *p = env; p < env + n; p += strlen(p) + 1)
+    if (!strncmp(p, name, nl))
+      return p + nl;
+  return NULL;
+}
+
+/* SteamGameId from PID's environment: set for the whole launch tree of a
+ * Steam game, non-Steam shortcuts included. 0 if unset. */
+static uint64_t steam_game_id(pid_t pid) {
+  static char env[ENV_MAX];
+  static const char key[] = "SteamGameId=";
+  ssize_t n = read_environ(pid, env);
+  const char *v = n > 0 ? env_value(env, (size_t)n, key, sizeof key - 1) : NULL;
+  if (!v)
+    return 0;
+  char tmp[sizeof key + 24];
+  snprintf(tmp, sizeof tmp, "AppId=%.21s", v);
+  return appid_in(tmp, strlen(tmp));
+}
+
+/* P..E ends with SUF (case-insensitive ASCII), followed by a space or the
+ * end of the command line. */
+static int ends_name(const char *p, const char *e, const char *suf) {
+  size_t l = strlen(suf);
+  if ((size_t)(e - p) < l || (p + l < e && p[l] != ' '))
+    return 0;
+  for (size_t i = 0; i < l; ++i) {
+    char c = p[i] >= 'A' && p[i] <= 'Z' ? (char)(p[i] | 32) : p[i];
+    if (c != suf[i])
+      return 0;
+  }
+  return 1;
+}
+
+/* S..E's program (up to the first space) is one of Steam's launch wrappers,
+ * whose own target follows the next " -- ". */
+static int launch_wrapper(const char *s, const char *e) {
+  const char *sp = memchr(s, ' ', (size_t)(e - s)), *b;
+  if (!sp)
+    return 0;
+  for (b = sp; b > s && b[-1] != '/'; --b)
+    ;
+  size_t l = (size_t)(sp - b);
+  return (l == 20 && !memcmp(b, "steam-launch-wrapper", 20)) ||
+         (l == 15 && !memcmp(b, "_v2-entry-point", 15));
+}
+
+/* Length of the valid UTF-8 sequence at P (at most N bytes), 0 if invalid. */
+static size_t utf8_len(const unsigned char *p, size_t n) {
+  size_t l = p[0] < 0x80 ? 1 : p[0] >= 0xc2 && p[0] < 0xe0 ? 2
+             : p[0] >= 0xe0 && p[0] < 0xf0                ? 3
+             : p[0] >= 0xf0 && p[0] < 0xf5                ? 4
+                                                          : 0;
+  if (!l || l > n)
+    return 0;
+  for (size_t i = 1; i < l; ++i)
+    if ((p[i] & 0xc0) != 0x80)
+      return 0;
+  return l;
+}
+
+/* What the status and the notification call a game Steam has no name for:
+ * the basename of the game's program: for Steam's reaper its launch target
+ * (after "SteamLaunch AppId=N -- " and any of Steam's own wrappers), ending
+ * at the first Windows .exe or native game suffix (install paths have
+ * spaces), else at the first space. Valid UTF-8 only (notify-send drops
+ * anything else), no control bytes or '=', at most EXE_MAX bytes, cut at a
+ * character boundary. */
+static void exe_name(const char *cmd, size_t n, char *out) {
+  static const char *const sufs[] = {".exe", ".x86_64", ".x86", ".i386",
+                                     ".appimage", ".jar", ".sh"};
+  const char *s = cmd, *e = cmd + n, *end = NULL, *b, *p;
+  if (is_reaper(cmd, n) && (p = memmem(cmd, n, " -- ", 4)))
+    s = p + 4;
+  while (launch_wrapper(s, e) && (p = memmem(s, (size_t)(e - s), " -- ", 4)))
+    s = p + 4;
+  for (p = s; p < e && !end; ++p)
+    if (*p == '.')
+      for (size_t i = 0; i < sizeof sufs / sizeof *sufs && !end; ++i)
+        if (ends_name(p, e, sufs[i]))
+          end = p + strlen(sufs[i]);
+  if (!end) {
+    size_t rest = e > s ? (size_t)(e - s) : 0;
+    if (!(end = memchr(s, ' ', rest)))
+      end = e;
+  }
+  for (b = end; b > s && b[-1] != '/' && b[-1] != '\\'; --b)
+    ;
+  size_t o = 0;
+  while (b < end) {
+    size_t l = utf8_len((const unsigned char *)b, (size_t)(end - b));
+    if (!l) { /* not UTF-8: skipped */
+      ++b;
+      continue;
+    }
+    if (o + l > EXE_MAX)
+      break;
+    if (l > 1 || (*b >= 0x20 && *b != 0x7f && *b != '='))
+      memcpy(out + o, b, l), o += l;
+    b += l;
+  }
+  out[o] = '\0';
+}
+
+/* -I: Steam apps that are not games (wallpapers, editors, overlays), whose
+ * launches match the game patterns like any Steam launch. Sorted for
+ * bsearch. */
+static uint64_t *ignored_ids;
+static size_t nignored;
+
+static int cmp_u64(const void *a, const void *b) {
+  uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+  return (x > y) - (x < y);
+}
+
+static int parse_ids(const char *list) {
+  for (const char *p = list; *p;) {
+    char *end;
+    errno = 0;
+    unsigned long long v = strtoull(p, &end, 10);
+    if (end == p || errno || (*end && *end != ','))
+      return -1;
+    ignored_ids = xalloc(realloc(ignored_ids, (nignored + 1) * sizeof *ignored_ids));
+    ignored_ids[nignored++] = v;
+    p = *end ? end + 1 : end;
+  }
+  qsort(ignored_ids, nignored, sizeof *ignored_ids, cmp_u64);
+  return 0;
+}
+
+static int is_ignored_id(uint64_t id) {
+  return id && nignored &&
+         bsearch(&id, ignored_ids, nignored, sizeof id, cmp_u64);
+}
+
+/* A game hit that is one of those apps: the AppId on its command line, else
+ * SteamGameId in its environment (the Proton .exe child of an ignored app
+ * has no AppId= of its own). */
+static int ignored_app(pid_t pid, const char *cmd, size_t n) {
+  if (!nignored)
+    return 0;
+  uint64_t id = appid_in(cmd, n);
+  return is_ignored_id(id ? id : steam_game_id(pid));
+}
+
+/* -e NAME,... / -E NAME,...: environment variables that mark a game launch
+ * the command line doesn't show. -e: set at all (Lutris's LUTRIS_GAME_UUID,
+ * Heroic's HEROIC_APP_NAME); -E: its value must be a game by the patterns
+ * (APPIMAGE, the .AppImage file: AppRun replaces itself by exec, so the
+ * game's own command line is the unpacked binary's). */
+#define MARKERS_MAX 16
+static struct {
+  char name[64]; /* "NAME=" */
+  size_t len;
+  int value;
+} markers[MARKERS_MAX];
+static int nmarkers;
+
+static int add_markers(const char *list, int value) {
+  for (const char *p = list; *p;) {
+    size_t l = strcspn(p, ",");
+    if (!l || l > sizeof markers[0].name - 2 || nmarkers == MARKERS_MAX)
+      return -1;
+    memcpy(markers[nmarkers].name, p, l);
+    markers[nmarkers].name[l] = '=';
+    markers[nmarkers].name[l + 1] = '\0';
+    markers[nmarkers].len = l + 1;
+    markers[nmarkers].value = value;
+    ++nmarkers;
+    p += l;
+    if (*p)
+      ++p;
+  }
+  return 0;
+}
+
+/* The program is not one of the system's own: not in the store, the system
+ * profile, the setuid wrappers or /usr. Keeps store builds, Steam's
+ * pressure-vessel and bwrap off the environ reads. */
+static int exe_outside_system(pid_t pid) {
+  static const char *const sys[] = {"/nix/store/", "/run/current-system/",
+                                    "/run/wrappers/", "/usr/"};
+  char path[32], t[256];
+  snprintf(path, sizeof path, "%d/exe", (int)pid);
+  ssize_t n = readlinkat(procfd, path, t, sizeof t - 1);
+  if (n <= 0)
+    return 0;
+  t[n] = '\0';
+  for (size_t i = 0; i < sizeof sys / sizeof *sys; ++i)
+    if (!strncmp(t, sys[i], strlen(sys[i])))
+      return 0;
+  return 1;
+}
+
+/* Steam's own programs (the client, its web helper, the overlay, the launch
+ * wrappers in ubuntu12_32/64): a launcher marker reaches them when a
+ * launcher starts a game through Steam, and they live on after the game. */
+static int steam_client(const char *cmd, size_t n) {
+  const char *sp = memchr(cmd, ' ', n);
+  size_t a0 = sp ? (size_t)(sp - cmd) : n;
+  return memmem(cmd, a0, "/ubuntu12_32/", 13) ||
+         memmem(cmd, a0, "/ubuntu12_64/", 13);
+}
+
+/* A process whose command line is no game but whose environment carries a
+ * marker (subject to the exclusions all the same; never Steam's own). */
+static int marker_hit(pid_t pid, const char *cmd, size_t n) {
+  static char env[ENV_MAX];
+  if (!nmarkers || !exe_outside_system(pid))
+    return 0;
+  ssize_t en = read_environ(pid, env);
+  if (en <= 0)
+    return 0;
+  int hit = 0;
+  for (int i = 0; i < nmarkers && !hit; ++i) {
+    const char *v =
+        env_value(env, (size_t)en, markers[i].name, markers[i].len);
+    if (v && *v)
+      hit = markers[i].value ? is_game(v, strlen(v)) : 1;
+  }
+  return hit && !set_matches(excl_for(cmd, n), cmd, n) &&
+         !ignored_app(pid, cmd, n) && !steam_client(cmd, n);
+}
+
 /* Close fds lo..lo+*pending-1 with one close_range() (Linux 5.9+). The fds
  * are contiguous: openat() returns the lowest free fd and nothing else opens
  * files during a scan; a gap just starts a new batch. */
@@ -513,7 +789,13 @@ struct found {
   pid_t pid[MAX_FOUND];
   int n;
   char first_cmd[CMD_MAX];
+  uint64_t appid;     /* Steam AppId (or shortcut id), 0 if none */
+  char exe[EXE_MAX + 1];
+  int exe_reaper;     /* exe came from a reaper's launch target */
 };
+
+static void seed_watch(pid_t pid, const char *cmd, size_t n);
+static ssize_t read_proc(pid_t pid, const char *name, char *buf, size_t n);
 
 /* Every running process that is a game. Single-threaded on purpose: this runs
  * at idle priority where wall time doesn't matter, and threads cost more total
@@ -527,6 +809,9 @@ static void full_scan(struct found *f, int print) {
   int use_close_range = 1;
 
   f->n = 0;
+  f->appid = 0;
+  f->exe[0] = '\0';
+  f->exe_reaper = 0;
   ++stat_scans;
   lseek(procfd, 0, SEEK_SET);
 
@@ -574,19 +859,37 @@ static void full_scan(struct found *f, int print) {
         }
       }
 
-      if (n <= 0 || !is_game(cmd, (size_t)n))
+      if (n <= 0)
         continue;
+      if (is_game(cmd, (size_t)n)) {
+        if (ignored_app((pid_t)pid, cmd, (size_t)n))
+          continue;
+      } else {
+        if (!print)
+          seed_watch((pid_t)pid, cmd, (size_t)n);
+        if (!marker_hit((pid_t)pid, cmd, (size_t)n))
+          continue;
+      }
 
       if (print)
         printf("%ld\t%s\n", pid, cmd);
       if (f->n == 0)
         snprintf(f->first_cmd, sizeof f->first_cmd, "%s", cmd);
+      if (!f->appid)
+        f->appid = appid_in(cmd, (size_t)n);
+      int reaper = is_reaper(cmd, (size_t)n);
+      if (!f->exe[0] || (f->exe_reaper && !reaper)) {
+        exe_name(cmd, (size_t)n, f->exe);
+        f->exe_reaper = reaper;
+      }
       if (f->n < MAX_FOUND)
         f->pid[f->n++] = (pid_t)pid;
     }
   }
 
   flush_closes(lo, &pending, &use_close_range);
+  if (f->n && !f->appid)
+    f->appid = steam_game_id(f->pid[0]);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -685,11 +988,11 @@ static void listen_for(unsigned mask) {
     cur_mask = mask;
 }
 
+/* The watch list is kept: listening again re-checks it (resume_watch). */
 static void stop_listening(void) {
   if (sock >= 0)
     cn_control(sock, PROC_CN_MCAST_IGNORE, 0);
   cur_mask = 0;
-  nwatch = 0;
 }
 
 static int64_t now_ms(void) {
@@ -768,7 +1071,8 @@ static int ngroups, npinned;
 static unsigned char pinned[GROUPS_MAX]; /* leader ended, not yet reaped */
 
 static time_t mode_since;
-static long cur_appid;
+static unsigned long long cur_appid;
+static char cur_exe[EXE_MAX + 1];
 
 /* Normal priority for a child: we run SCHED_IDLE / nice 19 / idle I/O, which
  * it would otherwise inherit and starve under game load. Raw syscalls only:
@@ -866,6 +1170,18 @@ static void notify(const char *msg) {
     run_script(H_NOTIFY, "notify.sh", msg);
 }
 
+/* notify.sh MESSAGE APPID EXE: it names the game (Steam's name for APPID,
+ * else EXE). */
+static void notify_game(const char *msg) {
+  char path[4096], id[24];
+  if (stopping)
+    return;
+  snprintf(path, sizeof path, "%s/notify.sh", script_dir);
+  snprintf(id, sizeof id, "%llu", cur_appid);
+  char *argv[] = {path, (char *)msg, id, cur_exe, NULL};
+  spawn(H_NOTIFY, argv);
+}
+
 /* start.sh PID... */
 static void run_start(struct found *f) {
   char path[4096], pids[MAX_FOUND][12];
@@ -899,9 +1215,17 @@ static int on_reaped(pid_t pid, int st) {
     ;
   else if (kind == H_ADAPT && WIFEXITED(st) && WEXITSTATUS(st) == ADAPT_LOW)
     ; /* not a failure: too little to reclaim */
-  else if (WIFEXITED(st) && WEXITSTATUS(st) == 127)
+  else if (WIFEXITED(st) && WEXITSTATUS(st) == 127) {
     logwarn("%s exited 127 after %.1f s (exec failed or command not found)",
             name, secs);
+    /* A broken installation, the one hook failure worth a notification
+     * (the rest go to the journal only). */
+    if (hooks[i].kind != H_NOTIFY && hooks[i].kind != H_STUCK) {
+      char msg[64];
+      snprintf(msg, sizeof msg, "GameBoost could not run %s", name);
+      notify(msg);
+    }
+  }
   else if (WIFEXITED(st) && WEXITSTATUS(st))
     logwarn("%s exited %d after %.1f s", name, WEXITSTATUS(st), secs);
   else if (WIFSIGNALED(st))
@@ -1029,16 +1353,17 @@ static void stop_start_groups(void) {
   }
 }
 
-static void queue_check(pid_t pid, int64_t due, int64_t deadline) {
+static int queue_check(pid_t pid, int64_t due, int64_t deadline) {
   if (npending == MAX_PENDING) {
     overflowed = 1; /* storm mode takes over */
-    return;
+    return 0;
   }
   pending[npending].pid = pid;
   pending[npending].tries = 0;
   pending[npending].due = due;
   pending[npending].deadline = deadline;
   ++npending;
+  return 1;
 }
 
 /* A process that execs again right away (Nix wrapper -> wrapped program,
@@ -1063,20 +1388,54 @@ static int watched(pid_t tgid) {
 
 static void unwatch(int i) {
   watch[i] = watch[--nwatch];
-  if (!nwatch)
+  if (!nwatch && cur_mask) /* not while unsubscribed (storm, play) */
     listen_for(PROC_EVENT_EXEC);
 }
 
-/* Returns 1 if TGID is newly watched (COMM events are on from here). */
+/* Returns 1 if TGID is newly watched (COMM events are on from here). A full
+ * list makes room: the entry closest to its deadline gets its last check. */
 static int watch_add(pid_t tgid, int64_t deadline) {
-  if (watched(tgid) >= 0 || nwatch == WATCH_MAX)
+  static int64_t full_logged;
+  if (watched(tgid) >= 0)
     return 0;
+  if (nwatch == WATCH_MAX) {
+    int e = 0;
+    for (int i = 1; i < nwatch; ++i)
+      if (watch[i].deadline < watch[e].deadline)
+        e = i;
+    queue_check(watch[e].tgid, 0, -1);
+    watch[e] = watch[--nwatch];
+    int64_t now = now_ms();
+    if (now - full_logged >= 60000) {
+      full_logged = now;
+      logmsg("Many Wine processes starting: watching the %d newest",
+             WATCH_MAX);
+    }
+  }
   watch[nwatch].tgid = tgid;
   watch[nwatch].queued = 0;
   watch[nwatch].deadline = deadline;
   ++nwatch;
-  listen_for(PROC_EVENT_EXEC | PROC_EVENT_COMM);
+  if (cur_mask)
+    listen_for(PROC_EVENT_EXEC | PROC_EVENT_COMM);
   return 1;
+}
+
+/* Listening again (after a storm or a game): each watched process may have
+ * been renamed meanwhile, so it is checked now; one past its deadline gets
+ * its last check and leaves the list. Renames are requested again while
+ * any remain. Never during play. */
+static void resume_watch(void) {
+  int64_t now = now_ms();
+  for (int i = 0; i < nwatch;) {
+    int over = watch[i].deadline <= now;
+    watch[i].queued = queue_check(watch[i].tgid, 0, over ? -1 : watch[i].deadline) && !over;
+    if (over)
+      watch[i] = watch[--nwatch];
+    else
+      ++i;
+  }
+  listen_for(nwatch ? PROC_EVENT_EXEC | PROC_EVENT_COMM : PROC_EVENT_EXEC);
 }
 
 /* A thread of TGID was renamed. Wine's preloader first names the process
@@ -1087,8 +1446,8 @@ static void on_rename(pid_t tgid, const char *comm) {
   int i = watched(tgid);
   if (i < 0 || watch[i].queued || !strncmp(comm, "wine", 4))
     return;
-  watch[i].queued = 1; /* one check per batch of renames */
-  queue_check(tgid, 0, watch[i].deadline);
+  /* one check per batch of renames; none queued if the queue is full */
+  watch[i].queued = queue_check(tgid, 0, watch[i].deadline);
 }
 
 /* Renames are coming in faster than the socket queue can hold (thread
@@ -1096,14 +1455,21 @@ static void on_rename(pid_t tgid, const char *comm) {
  * re-check each watched process later (it is watched again then if its
  * deadline has not passed), and let a full scan catch any exec events lost
  * with them. */
+static int64_t renames_off_until; /* no new watches before (seed_watch) */
+
 static void give_up_renames(int64_t now) {
+  static int64_t last_log = INT64_MIN / 2;
   for (int i = 0; i < nwatch; ++i)
     queue_check(watch[i].tgid, now + WATCH_FULL_RETRY_MS, watch[i].deadline);
   nwatch = 0;
   listen_for(PROC_EVENT_EXEC);
   need_scan = 1;
-  logmsg("Too many thread renames: re-checking Wine processes in %d s",
-         WATCH_FULL_RETRY_MS / 1000);
+  renames_off_until = now + WATCH_FULL_RETRY_MS;
+  if (now - last_log >= 60000) {
+    last_log = now;
+    logmsg("Too many thread renames: re-checking Wine processes in %d s",
+           WATCH_FULL_RETRY_MS / 1000);
+  }
 }
 
 /* Drop watched processes that are gone or past their deadline (with one
@@ -1197,6 +1563,11 @@ static int check_pending(void) {
     if (w >= 0)
       watch[w].queued = 0;
     if (n > 0 && is_game(cmd, (size_t)n)) {
+      if (!ignored_app(pending[i].pid, cmd, (size_t)n))
+        hit = 1;
+      else if (w >= 0)
+        unwatch(w); /* an ignored app: its renames don't matter */
+    } else if (n > 0 && marker_hit(pending[i].pid, cmd, (size_t)n)) {
       hit = 1;
     } else if (n > 0 && has_lit(cmd, (size_t)n, &wine_lit) &&
                !set_matches(&excls, cmd, (size_t)n)) {
@@ -1209,7 +1580,8 @@ static int check_pending(void) {
       } else if (watch_add(pending[i].pid, deadline)) {
         /* It may have been renamed just before COMM events were on. */
         n = read_cmdline(pending[i].pid, buf, &cmd);
-        hit |= n > 0 && is_game(cmd, (size_t)n);
+        hit |= n > 0 && is_game(cmd, (size_t)n) &&
+               !ignored_app(pending[i].pid, cmd, (size_t)n);
       } else if (watched(pending[i].pid) < 0 && !pending[i].tries) {
         pending[i].due = now + WATCH_FULL_RETRY_MS; /* list full */
         pending[i].deadline = deadline;
@@ -1225,6 +1597,44 @@ static int check_pending(void) {
       pending[i] = pending[--npending];
   }
   return hit;
+}
+
+/* Age of PID in ms (its start time against CLOCK_BOOTTIME), or -1. */
+static int64_t proc_age_ms(pid_t pid) {
+  static long tck;
+  char buf[512];
+  if (!tck)
+    tck = sysconf(_SC_CLK_TCK);
+  if (read_proc(pid, "stat", buf, sizeof buf) <= 0)
+    return -1;
+  char *p = strrchr(buf, ')');
+  if (!p)
+    return -1;
+  for (int f = 2; f < 22 && p; ++f) /* field 22: starttime */
+    p = strchr(p + 1, ' ');
+  if (!p)
+    return -1;
+  unsigned long long st = strtoull(p + 1, NULL, 10);
+  struct timespec t;
+  clock_gettime(CLOCK_BOOTTIME, &t);
+  int64_t now = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+  return now - (int64_t)(st * 1000 / (unsigned long long)tck);
+}
+
+/* full_scan: a young Wine process not yet renamed to its .exe (its exec
+ * event came while we weren't listening, or before the daemon started) is
+ * watched for the rename like one seen through its exec event. */
+static void seed_watch(pid_t pid, const char *cmd, size_t n) {
+  if (!cur_mask || state == GAME || !has_lit(cmd, n, &wine_lit) ||
+      set_matches(&excls, cmd, n) || watched(pid) >= 0)
+    return;
+  int64_t age = proc_age_ms(pid), now = now_ms();
+  if (age < 0 || age >= WATCH_MS)
+    return;
+  if (now < renames_off_until) /* renames given up: checked again later */
+    queue_check(pid, renames_off_until, now + (WATCH_MS - age));
+  else
+    watch_add(pid, now + (WATCH_MS - age));
 }
 
 static int64_t next_due(void) {
@@ -1385,17 +1795,18 @@ static int in_roots(pid_t pid) {
  * below it even when their parents exit. */
 #define ANCESTRY_MAX 64
 static int game_member(pid_t pid, const char *cmd, ssize_t n) {
-  if (n > 0 && is_game(cmd, (size_t)n))
+  if (n > 0 && is_game(cmd, (size_t)n) && !ignored_app(pid, cmd, (size_t)n))
     return 2;
   pid_t p = pid;
   for (int hops = 0; hops < ANCESTRY_MAX; ++hops) {
     p = ppid_of(p);
     if (p <= 1)
-      return 0;
+      break;
     if (in_roots(p))
       return 1;
   }
-  return 0;
+  /* Another game known by its launcher's marker. */
+  return n > 0 && marker_hit(pid, cmd, (size_t)n) ? 2 : 0;
 }
 
 /* A Wine process that sets its own thread priorities: argv0 is a Windows
@@ -1645,21 +2056,23 @@ static void track(pid_t pid) {
 
 /* The flag file marks game mode (auto-upgrade and the maintenance gate only
  * test that it exists) and holds what gameboost-status shows:
- *   pid=  since=  appid=  cmd=
+ *   pid=  since=  appid=  exe=  cmd=
+ * (keys are only ever added: readers skip the ones they don't know)
  * Written to a temporary file and renamed, so it never appears half-written
  * or missing while game mode lasts. The daemon creates it; exit.sh removes
  * it once the restore that matters is done (the daemon again as a backstop
  * after exit.sh, and at startup). */
-static void write_flag(pid_t pid, const char *cmd) {
+static void write_flag(struct found *f) {
   char tmp[4096];
-  const char *a = strstr(cmd, "AppId=");
-  cur_appid = a ? strtol(a + 6, NULL, 10) : 0;
+  cur_appid = f->appid;
+  snprintf(cur_exe, sizeof cur_exe, "%s", f->exe);
 
   snprintf(tmp, sizeof tmp, "%s.tmp", flag_file);
   int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
   if (fd >= 0) {
-    dprintf(fd, "pid=%d\nsince=%lld\nappid=%ld\ncmd=%s\n", (int)pid,
-            (long long)mode_since, cur_appid, cmd);
+    dprintf(fd, "pid=%d\nsince=%lld\nappid=%llu\nexe=%s\ncmd=%s\n",
+            (int)f->pid[0], (long long)mode_since, cur_appid, cur_exe,
+            f->first_cmd);
     close(fd);
     if (!rename(tmp, flag_file))
       return;
@@ -1701,11 +2114,13 @@ static void play(struct found *f, int rebase) {
 
 static void enter_game_mode(struct found *f) {
   mode_since = time(NULL);
-  write_flag(f->pid[0], f->first_cmd);
-  logmsg("Detected game process: PID=%d, CMD='%s' session=%lld appid=%ld",
-         (int)f->pid[0], f->first_cmd, (long long)mode_since, cur_appid);
+  write_flag(f);
+  logmsg("Detected game process: PID=%d, CMD='%s' session=%lld appid=%llu "
+         "exe=%s",
+         (int)f->pid[0], f->first_cmd, (long long)mode_since, cur_appid,
+         cur_exe);
   run_start(f);
-  notify("Switching to performance mode");
+  notify_game("Switching to performance mode");
   play(f, 0);
 }
 
@@ -1713,14 +2128,15 @@ static void enter_game_mode(struct found *f) {
  * goes on. The per-process boost is applied to the new processes (adapt.sh
  * tree); nothing is restored, and nobody is notified. */
 static void resume_game(struct found *f, const char *what) {
-  write_flag(f->pid[0], f->first_cmd);
-  logmsg("%s: PID=%d, CMD='%s' session=%lld appid=%ld", what, (int)f->pid[0],
-         f->first_cmd, (long long)mode_since, cur_appid);
+  write_flag(f);
+  logmsg("%s: PID=%d, CMD='%s' session=%lld appid=%llu exe=%s", what,
+         (int)f->pid[0], f->first_cmd, (long long)mode_since, cur_appid,
+         cur_exe);
   play(f, 1);
 }
 
 static void leave_game_mode(void) {
-  logmsg("Leaving game mode: session=%lld appid=%ld", (long long)mode_since,
+  logmsg("Leaving game mode: session=%lld appid=%llu", (long long)mode_since,
          cur_appid);
   if (pidfd >= 0)
     close(pidfd), pidfd = -1;
@@ -1805,7 +2221,7 @@ static void on_game_exit(void) {
   /* Listen before scanning so nothing exec'd in between is missed. */
   state = GRACE;
   if (sock >= 0 && !storm_until) {
-    listen_for(PROC_EVENT_EXEC);
+    resume_watch();
     (void)drain_events();
   }
 
@@ -1921,21 +2337,24 @@ static int storm_check(int64_t now, int batch) {
 
 static int usage(void) {
   fprintf(stderr, "usage: gameboostd -m GAME_ERE [-x EXCL_ERE] "
-                  "[-X REAPER_EXCL_ERE] (-d SCRIPT_DIR [-f FLAG] | -1 | -n | "
-                  "-t)\n       gameboostd -R PROGRAM [ARG...]\n");
+                  "[-X REAPER_EXCL_ERE] [-I APPID,...] [-e VAR,...] "
+                  "[-E VAR,...]\n                  (-d SCRIPT_DIR [-f FLAG] | "
+                  "-1 | -n | -t)\n       gameboostd -R PROGRAM [ARG...]\n");
   return 2;
 }
 
 /* -t: classify command lines from stdin, one per line, as
- * "[EXPECT<TAB>]CMDLINE" with EXPECT one of game, excluded, none, and print
+ * "[EXPECT<TAB>]CMDLINE" with EXPECT one of game, excluded, ignored (a game
+ * whose AppId= is in -I), none, or game=NAME (a game whose name for the
+ * status and notifications, exe=, is NAME), and print
  * "VERDICT<TAB>CMDLINE". Every line is decided twice: by the production path
  * (per-alternative literal/sequence gates, lazy regcomp) and by regexec of
  * each whole ERE; the two must agree. Covers the static classification only,
  * not exec timing, the first-check delay or the Wine rename watch.
  * Exit 0 when all agree and meet expectations, 1 on a missed expectation,
  * 2 on a fast-path/oracle disagreement (or invalid patterns). */
-static const char *verdict(int game, int excl) {
-  return !game ? "none" : excl ? "excluded" : "game";
+static const char *verdict(int game, int excl, int ignored) {
+  return !game ? "none" : excl ? "excluded" : ignored ? "ignored" : "game";
 }
 
 static int classify(const char *game_pat, const char *excl_pat,
@@ -1978,7 +2397,19 @@ static int classify(const char *game_pat, const char *excl_pat,
     int og = !regexec(&g, cmd, 0, NULL, 0);
     int ox = reaper ? !regexec(&rx, cmd, 0, NULL, 0)
                     : excl_pat && !regexec(&x, cmd, 0, NULL, 0);
-    const char *v = verdict(fg, fx);
+    const char *v = verdict(fg, fx, is_ignored_id(appid_in(cmd, n)));
+    char exe[EXE_MAX + 1];
+    exe_name(cmd, n, exe);
+    if (expect && !strncmp(expect, "game=", 5)) {
+      if (!strcmp(v, "game") && strcmp(expect + 5, exe)) {
+        printf("FAIL\tline %lu: expected exe=%s, got exe=%s\t%s\n", lineno,
+               expect + 5, exe, cmd);
+        if (!rc)
+          rc = 1;
+        continue;
+      }
+      expect[4] = '\0';
+    }
 
     if (fg != og || fx != ox) {
       printf("DIFF\tline %lu: fast game=%d excl=%d, regexec game=%d excl=%d"
@@ -2063,7 +2494,14 @@ int main(int argc, char **argv) {
       excl_pat = argv[++i];
     else if (i + 1 < argc && !strcmp(argv[i], "-X"))
       rexcl_pat = argv[++i];
-    else if (i + 1 < argc && !strcmp(argv[i], "-d"))
+    else if (i + 1 < argc && !strcmp(argv[i], "-I")) {
+      if (parse_ids(argv[++i]))
+        return usage();
+    } else if (i + 1 < argc && (!strcmp(argv[i], "-e") || !strcmp(argv[i], "-E"))) {
+      if (add_markers(argv[i + 1], argv[i][1] == 'E'))
+        return usage();
+      ++i;
+    } else if (i + 1 < argc && !strcmp(argv[i], "-d"))
       script_dir = argv[++i];
     else if (i + 1 < argc && !strcmp(argv[i], "-f"))
       flag_file = argv[++i];
@@ -2269,7 +2707,7 @@ int main(int argc, char **argv) {
       storm_until = 0;
       win_start = now;
       win_events = 0;
-      listen_for(PROC_EVENT_EXEC);
+      resume_watch();
       scan_and_maybe_enter();
       continue;
     }

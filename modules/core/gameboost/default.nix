@@ -45,7 +45,7 @@ let
 
       shellcheck -x -P scripts scripts/start.sh scripts/exit.sh \
         scripts/adapt.sh scripts/restore.sh scripts/notify.sh \
-        scripts/session.sh scripts/gpu.sh
+        scripts/session.sh scripts/gpu.sh scripts/steam.sh
       # Warnings are shown, not fatal: the release flags stay -Wall.
       $CC -fsyntax-only -Wall -Wextra -Wformat=2 src/*.c
       bash tests/gpu-parse.sh scripts/gpu.sh tests
@@ -63,7 +63,7 @@ let
         scripts/start.sh scripts/adapt.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
       # Sourced by the hook scripts, or run through python3: not executables.
-      install -m644 scripts/session.sh scripts/gpu.sh scripts/restore.sh \
+      install -m644 scripts/session.sh scripts/gpu.sh scripts/restore.sh scripts/steam.sh \
         scripts/pageout.py \
         "$out/libexec/gameboost/"
 
@@ -72,7 +72,12 @@ let
   };
 
   daemon = "${gameboost}/libexec/gameboost/gameboostd";
-  patternArgs = [ "-m" patterns.game "-x" patterns.exclude "-X" patterns.reaperExclude ];
+  patternArgs = [
+    "-m" patterns.game "-x" patterns.exclude "-X" patterns.reaperExclude
+    "-I" (lib.concatMapStringsSep "," toString patterns.nonGameAppIds)
+    "-e" (lib.concatStringsSep "," patterns.envMarkers)
+    "-E" (lib.concatStringsSep "," patterns.envGameMarkers)
+  ];
 
   # A pattern that doesn't compile, or that changes what the corpus in
   # tests/cmdlines.tsv expects, fails the build rather than the service.
@@ -120,6 +125,7 @@ in
       runtimeInputs = with pkgs; [ coreutils systemd ];
       text = ''
         GPU_SH=${gameboost}/libexec/gameboost/gpu.sh
+        STEAM_SH=${gameboost}/libexec/gameboost/steam.sh
       '' + builtins.readFile ./scripts/status.sh;
     })
   ];
