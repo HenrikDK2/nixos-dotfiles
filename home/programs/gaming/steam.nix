@@ -1,5 +1,45 @@
-{ config, lib, pkgs, ... }:
+{ lib, pkgs, ... }:
 
+let
+  # Default compatibility tool for all Steam titles (Steam > Settings >
+  # Compatibility). Steam's own list can still override it per game.
+  defaultCompatTool = "proton-cachyos-x86_64-v3";
+
+  # Writes the default into Steam's config.vdf at login, before Steam's
+  # autostart, and only when it changed since the last successful run: a
+  # stamp holds the tool name. After that, a different default picked in
+  # Steam's settings stays until the value here changes. Skipped while Steam
+  # runs (Steam rewrites config.vdf on exit) and before Steam's first start
+  # (no config.vdf yet); both retry at the next login.
+  setDefaultProton = pkgs.writeShellApplication {
+    name = "steam-set-default-proton";
+    runtimeInputs = with pkgs; [ coreutils diffutils gawk procps ];
+    text = ''
+      vdf="''${XDG_DATA_HOME:-$HOME/.local/share}/Steam/config/config.vdf"
+      stamp="''${XDG_STATE_HOME:-$HOME/.local/state}/steam-set-default-proton.stamp"
+      tool=${lib.escapeShellArg defaultCompatTool}
+
+      [ "$(cat "$stamp" 2>/dev/null)" != "$tool" ] || exit 0
+      [ -f "$vdf" ] || exit 0
+      if pgrep -u "$(id -u)" -x steam >/dev/null; then
+        exit 0
+      fi
+
+      tmp=$(mktemp "$vdf.XXXXXX")
+      trap 'unlink "$tmp" 2>/dev/null || true' EXIT
+      if ! awk -v tool="$tool" -f ${./set-default-proton.awk} "$vdf" > "$tmp"; then
+        echo "config.vdf has an unexpected layout; left unchanged" >&2
+        exit 1
+      fi
+      if ! cmp -s "$tmp" "$vdf"; then
+        chmod --reference="$vdf" "$tmp"
+        mv "$tmp" "$vdf"
+      fi
+      mkdir -p "$(dirname "$stamp")"
+      printf '%s\n' "$tool" > "$stamp"
+    '';
+  };
+in
 {
   home.packages = [ pkgs.steam ];
 
@@ -7,27 +47,17 @@
   xdg.dataFile."Steam/compatibilitytools.d/proton-cachyos-x86_64-v3".source =
     "${pkgs.proton-cachyos-x86_64-v3}/share/steam/compatibilitytools.d/proton-cachyos-x86_64-v3";
 
-  programs.steam.config = {
-    enable = true;
-    defaultCompatTool = "proton-cachyos-x86_64-v3";
-    # A config change made while Steam is open is applied at the next login
-    # (before Steam starts) instead of keeping a Python process waiting for
-    # Steam to exit.
-    onSteamRunning = "skip";
-  };
-
-  # Run the patcher (Python) at login only when its config changed: stamp a
-  # hash of it after a run that really patched. oneshot so ExecStartPost waits
-  # for a successful exit (upstream's Type=exec would stamp at once). The
-  # patcher also exits 0 without patching while Steam runs or before Steam is
-  # installed, so those two cases don't stamp. Delete the stamp to force a run.
-  systemd.user.services.steam-config-patcher.Service = let
-    id = builtins.hashString "sha256" (builtins.toJSON config.programs.steam.config);
-    stamp = "%S/steam-config-patcher.stamp";
-  in {
-    Type = lib.mkForce "oneshot";
-    ExecCondition = "${pkgs.runtimeShell} -c '[ \"$(cat ${stamp} 2>/dev/null)\" != ${id} ]'";
-    ExecStartPost = "${pkgs.runtimeShell} -c 'if [ -d %h/.local/share/Steam/config ] && ! ${pkgs.procps}/bin/pgrep -u %U -x steam >/dev/null; then echo ${id} > ${stamp}; fi'";
+  systemd.user.services.steam-set-default-proton = {
+    Unit = {
+      Description = "Set Steam's default compatibility tool";
+      # Steam is started by its XDG autostart entry.
+      Before = [ "xdg-desktop-autostart.target" ];
+    };
+    Service = {
+      Type = "oneshot";
+      ExecStart = lib.getExe setDefaultProton;
+    };
+    Install.WantedBy = [ "default.target" ];
   };
 }
 
