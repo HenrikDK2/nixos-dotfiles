@@ -36,6 +36,10 @@ lib.mkIf (config.dotfiles.desktop == "plasma") {
   # - The login splash: a QML process animating while the autostart apps load.
   # - DrKonqi: core_pattern sends every dump to /dev/null (system-tuning), so
   #   its journal scan, cleanup and Sentry path watch never find anything.
+  # - KRunner: Look (Meta+Space) is the launcher and KRunner's own shortcut
+  #   is unbound. It ships in plasma-workspace (not kdePackages.krunner, which
+  #   is only the runner library Kickoff loads in-process) and is D-Bus
+  #   activated, so masking the unit is what keeps it from starting.
   systemd.user.services = {
     kunifiedpush-distributor.enable = false;
     plasma-gmenudbusmenuproxy.enable = false;
@@ -43,6 +47,7 @@ lib.mkIf (config.dotfiles.desktop == "plasma") {
     kde-baloo.enable = false;
     plasma-startupsound.enable = false;
     plasma-ksplash.enable = false;
+    plasma-krunner.enable = false;
     drkonqi-coredump-pickup.enable = false;
     # plasma-core.target wants it directly, so the timer mask alone isn't enough.
     drkonqi-coredump-cleanup.enable = false;
@@ -104,7 +109,6 @@ lib.mkIf (config.dotfiles.desktop == "plasma") {
     plasma6.excludePackages = with pkgs.kdePackages; [
       kate
       qrca
-      krunner
       # Installed only because fwupd is on; firmware updates still work with
       # `fwupdmgr`.
       discover
