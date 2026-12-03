@@ -26,14 +26,17 @@ monitors() {
   done
 }
 
-# SCALE if set, else linear in the pixel count from 2560x1440 (1.0) up,
-# never below 1.0, to the nearest 0.05: 5120x1440 is 1.15, 3840x2160 is 1.2.
+# Use SCALE if set. Otherwise, scale up from 1.05 at 5120x1440
+# by pixel count, with 1.0 for anything below that threshold.
 scale_for() {
-  awk -v w="$1" -v h="$2" -v fixed="$SCALE" 'BEGIN {
+  awk -v w="$1" -v h="$2" -v fixed="${SCALE:-}" 'BEGIN {
     if (fixed != "") { printf "%g\n", fixed; exit }
-    base = 2560 * 1440
-    s = 1 + 0.15 * (w * h - base) / base
-    if (s < 1) s = 1
+
+    pixels = w * h
+    threshold = 5120 * 1440
+    if (pixels < threshold) { print "1.0"; exit }
+
+    s = 1.05 + 0.15 * (pixels - threshold) / (2560 * 1440)
     printf "%g\n", int(s * 20 + 0.5) / 20
   }'
 }
