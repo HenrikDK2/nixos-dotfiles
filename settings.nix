@@ -4,8 +4,8 @@
   # "plasma" or "cosmic"
   desktop = "plasma";
 
-  # Wallpapers are cropped to the monitor and the scale follows its width
-  # (2560 px: 1.0, 5120 px: 1.15). To use one fixed scale instead:
+  # Wallpapers are cropped to the monitor, and the scale follows its pixel
+  # count (2560x1440: 1.0, 5120x1440: 1.15). To use one fixed scale instead:
   # display.scale = 1.25;
 
   users.henrik = {
