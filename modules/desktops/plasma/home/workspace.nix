@@ -1,6 +1,6 @@
-{ pkgs, ... }:
+{ lib, osConfig, pkgs, ... }:
 
-{
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   programs.plasma.workspace = {
     lookAndFeel = "org.kde.breezedark.desktop";
     colorScheme = "BreezeDark";

@@ -1,12 +1,13 @@
 { pkgs, ... }:
 
 {
-  # Plasma sets the cursor itself from System Settings (kcminputrc): KWin
-  # reads it, and Plasma passes it to XWayland and GTK apps. The
-  # XCURSOR_THEME/XCURSOR_SIZE this module puts in hm-session-vars.sh are
-  # left out of the session on purpose: KWin prefers them over kcminputrc,
-  # so the System Settings cursor would be ignored at every login. This is a
-  # fallback for apps that find no theme (the "default" icon theme).
+  # A fallback for apps that find no theme (the "default" icon theme); the
+  # desktop sets the real cursor. On Plasma that comes from System Settings
+  # (kcminputrc): KWin reads it, and Plasma passes it to XWayland and GTK
+  # apps. The XCURSOR_THEME/XCURSOR_SIZE this module puts in
+  # hm-session-vars.sh are left out of the Plasma session on purpose: KWin
+  # prefers them over kcminputrc, so the System Settings cursor would be
+  # ignored at every login.
   home.pointerCursor = {
     enable = true;
 
