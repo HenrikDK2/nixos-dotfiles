@@ -1,5 +1,20 @@
 { config, pkgs, lib, helpers, ... }:
 
+let
+  inherit (helpers.peripherals) wooting;
+
+  # Logged-in users get access to the keyboards (uaccess), for Wootility and
+  # other configuration tools. Legacy firmware: the raw HID node and the USB
+  # device in normal mode, the HID node in update mode.
+  wootingLegacyRules = k: ''
+    # ${k.name} Legacy
+    SUBSYSTEM=="hidraw", ATTRS{idVendor}=="${k.vendor}", ATTRS{idProduct}=="${k.product}", TAG+="uaccess"
+    SUBSYSTEM=="usb", ATTRS{idVendor}=="${k.vendor}", ATTRS{idProduct}=="${k.product}", TAG+="uaccess"
+
+    # ${k.name} update mode
+    SUBSYSTEM=="hidraw", ATTRS{idVendor}=="${k.vendor}", ATTRS{idProduct}=="${k.updateProduct}", TAG+="uaccess"
+  '';
+in
 {
   environment.systemPackages = with pkgs; [
     usbutils
@@ -33,26 +48,15 @@
       # NVMe -> none
       ACTION=="add|change", KERNEL=="nvme[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
     ''
+  ]
 
-    # 3. WOOTING KEYBOARDS
+  # 3. WOOTING KEYBOARDS
+  ++ map wootingLegacyRules wooting.legacy
+  ++ [
     ''
-      # Wooting One Legacy
-      SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="ff01", TAG+="uaccess"
-      SUBSYSTEM=="usb", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="ff01", TAG+="uaccess"
-
-      # Wooting One update mode
-      SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="2402", TAG+="uaccess"
-
-      # Wooting Two Legacy
-      SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="ff02", TAG+="uaccess"
-      SUBSYSTEM=="usb", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="ff02", TAG+="uaccess"
-
-      # Wooting Two update mode
-      SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03eb", ATTRS{idProduct}=="2403", TAG+="uaccess"
-
       # Generic Wooting devices
-      SUBSYSTEM=="hidraw", ATTRS{idVendor}=="31e3", TAG+="uaccess"
-      SUBSYSTEM=="usb", ATTRS{idVendor}=="31e3", TAG+="uaccess"
+      SUBSYSTEM=="hidraw", ATTRS{idVendor}=="${wooting.vendor}", TAG+="uaccess"
+      SUBSYSTEM=="usb", ATTRS{idVendor}=="${wooting.vendor}", TAG+="uaccess"
     ''
   ]);
 }

@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, helpers, ... }:
 
 # Input-latency switches, one per change, so each can be measured on its own
 # and turned off again (docs/latency.md). Everything here applies by itself:
@@ -39,6 +39,17 @@ let
   '';
 
   minTtlPath = "/sys/kernel/mm/lru_gen/min_ttl_ms";
+
+  # One rule per vendor; products are matched as alternatives (a|b), and an
+  # empty list matches every product of the vendor.
+  usbPowerOn = vendor: products: lib.concatStrings [
+    ''ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="${vendor}", ''
+    (lib.optionalString (products != [ ])
+      ''ATTR{idProduct}=="${lib.concatStringsSep "|" products}", '')
+    ''TEST=="power/control", ATTR{power/control}="on"''
+  ];
+
+  inherit (helpers.peripherals) logitechProX2 wooting;
 in
 {
   options.latency = {
@@ -278,12 +289,14 @@ in
     })
 
     (lib.mkIf cfg.inputUsbPowerOn {
-      services.udev.extraRules = ''
-        # Logitech receiver and wired PRO X 2, Wooting keyboards: no autosuspend
-        ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="046d", ATTR{idProduct}=="c54d|c09b", TEST=="power/control", ATTR{power/control}="on"
-        ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="31e3", TEST=="power/control", ATTR{power/control}="on"
-        ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="03eb", ATTR{idProduct}=="ff01|ff02", TEST=="power/control", ATTR{power/control}="on"
-      '';
+      # The wireless mouse is no USB device of its own; its receiver is.
+      services.udev.extraRules = lib.concatLines [
+        "# Logitech receiver and wired PRO X 2, Wooting keyboards: no autosuspend"
+        (usbPowerOn logitechProX2.receiver.vendor
+          (map (d: d.product) [ logitechProX2.receiver logitechProX2.wired ]))
+        (usbPowerOn wooting.vendor [ ])
+        (usbPowerOn (lib.head wooting.legacy).vendor (map (k: k.product) wooting.legacy))
+      ];
     })
 
     (lib.mkIf cfg.pipewireLowLatency {

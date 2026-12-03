@@ -72,7 +72,10 @@ let
   # evaluation can't read /sys, so it reports a desktop without a GPU.
   isLaptop = !lib.inPureEvalMode && hasBattery "";
   gpu = if lib.inPureEvalMode then [ ] else detectGpu "";
+
+  # USB IDs of the keyboards and mice set up by name.
+  peripherals = import ./peripherals.nix;
 in
 {
-  inherit importModules hasBattery isLaptop gpu;
+  inherit importModules hasBattery isLaptop gpu peripherals;
 }
