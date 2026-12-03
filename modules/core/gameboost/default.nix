@@ -19,7 +19,7 @@ let
 
     dontConfigure = true;
 
-    # libsystemd for gameboost-hold and gameboost-pmqos (sd_notify);
+    # libsystemd for gameboost-hold, -pmqos and -inhibit (sd-bus, sd_notify);
     # gameboostd itself links just libc.
     buildInputs = [ pkgs.systemd ];
 
@@ -32,6 +32,7 @@ let
       $CC -O2 -s -Wall src/gameboostd.c -o gameboostd
       $CC -O2 -s -Wall src/gameboost-hold.c -o gameboost-hold -lsystemd
       $CC -O2 -s -Wall src/gameboost-pmqos.c -o gameboost-pmqos -lsystemd
+      $CC -O2 -s -Wall src/gameboost-inhibit.c -o gameboost-inhibit -lsystemd
 
       runHook postBuild
     '';
@@ -59,7 +60,7 @@ let
 
       install -d "$out/libexec/gameboost"
 
-      install -m755 gameboostd gameboost-hold gameboost-pmqos \
+      install -m755 gameboostd gameboost-hold gameboost-pmqos gameboost-inhibit \
         scripts/start.sh scripts/adapt.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
       # Sourced by the hook scripts, or run through python3: not executables.
@@ -194,6 +195,76 @@ in
     };
   };
 
+  # Started by start.sh for the game's user (uid >= 1000) and stopped by
+  # exit.sh: the desktop doesn't dim, lock or suspend for idle during a game
+  # (see src/gameboost-inhibit.c). PartOf: stopping GameBoost releases it.
+  systemd.services."gameboost-inhibit@" = {
+    description = "GameBoost: keep the desktop of user %i awake during a game";
+    partOf = [ "gameboost.service" ];
+    environment.DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/%i/bus";
+    serviceConfig = {
+      Type = "notify";
+      ExecStart = "${gameboost}/libexec/gameboost/gameboost-inhibit";
+      TimeoutStartSec = "5s";
+      User = "%i";
+
+      CapabilityBoundingSet = "";
+      NoNewPrivileges = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      PrivateNetwork = true;
+      ProtectSystem = "strict";
+      ProtectKernelTunables = true;
+      ProtectKernelModules = true;
+      ProtectControlGroups = true;
+      RestrictAddressFamilies = [ "AF_UNIX" ];
+      MemoryDenyWriteExecute = true;
+      SystemCallArchitectures = "native";
+    };
+  };
+
+  # Game mode as two targets: start.sh starts gameboost-game.target, which
+  # stops gameboost-idle.target and with it every unit that is PartOf it;
+  # exit.sh starts the idle target again, and with it what it wants. A unit
+  # listed here also starts at boot and after every game, and a
+  # socket-activated service is listed by its socket. Hold, PM QoS and the
+  # maintenance freeze stay with start.sh and exit.sh: the hold relies on a
+  # failing start, and the slice is frozen, not stopped.
+  systemd.targets.gameboost-game = {
+    description = "GameBoost: a game is running";
+    conflicts = [ "gameboost-idle.target" ];
+    # Not with gameboost.service: a restart during a game keeps game mode.
+  };
+  # Started by gameboost.service at boot (ExecStartPre) and by exit.sh, not
+  # wanted by multi-user.target: nixos-rebuild switch starts every active
+  # target again, which would pull it in, stop the game target and end the
+  # game's settings mid-game. For the same reason the units below are wanted
+  # only by this target, not by sockets.target or multi-user.target.
+  systemd.targets.gameboost-idle = {
+    description = "GameBoost: no game running";
+    conflicts = [ "gameboost-game.target" ];
+  };
+  # Printing waits until the game ends: cupsd exits when idle by itself, but
+  # its socket would start it again for the next job. cups.path (upstream's,
+  # which NixOS doesn't enable) starts cupsd again after the game when it
+  # left jobs pending; it is stopped during the game, where it would.
+  systemd.sockets.cups = lib.mkIf config.services.printing.enable {
+    partOf = [ "gameboost-idle.target" ];
+    wantedBy = lib.mkForce [ "gameboost-idle.target" ];
+  };
+  systemd.paths.cups = lib.mkIf config.services.printing.enable {
+    partOf = [ "gameboost-idle.target" ];
+    wantedBy = [ "gameboost-idle.target" ];
+  };
+  systemd.services.cups = lib.mkIf config.services.printing.enable {
+    partOf = [ "gameboost-idle.target" ];
+  };
+
+  # Nix builds get a top-level slice of their own, which start.sh can demote
+  # against the game during play (demote_nix_daemon).
+  systemd.slices.builds.description = "Nix builds";
+  systemd.services.nix-daemon.serviceConfig.Slice = "builds.slice";
+
   # After a suspend, tell the daemon to apply the game settings again (adapt.sh
   # resume): the GPU, CPU and storage settings may not survive it.
   systemd.services.gameboost-resume = {
@@ -273,6 +344,9 @@ in
       # no game mode flag or record is left. -R gives it normal priority
       # (the unit's below reaches ExecStopPost too).
       ExecStopPost = "-${daemon} -R ${gameboost}/libexec/gameboost/exit.sh";
+      # No game yet: what waits for the end of a game starts (see
+      # gameboost-idle.target).
+      ExecStartPre = "-${pkgs.systemd}/bin/systemctl start --no-block gameboost-idle.target";
 
       # exit.sh's 8 s deadline plus the SIGTERM/SIGKILL escalation fits.
       TimeoutStopSec = "15s";

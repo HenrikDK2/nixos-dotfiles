@@ -31,3 +31,24 @@ on_ac() {
     systemd-ac-power 2>/dev/null
     (($? != 1))
 }
+
+# gid_of UID: REPLY = UID's primary group (from /etc/passwd).
+gid_of() {
+    local uid gid
+    while IFS=: read -r _ _ uid gid _; do
+        [[ $uid == "$1" ]] && { REPLY=$gid; return 0; }
+    done < /etc/passwd
+    return 1
+}
+
+# unit_ctl MANAGER ARG...: systemctl ARG... for the system manager (MANAGER
+# "system") or a user's ("UID:GID", as that user on their bus).
+unit_ctl() {
+    local m=$1
+    shift
+    if [[ $m == system ]]; then
+        systemctl "$@"
+    else
+        XDG_RUNTIME_DIR=/run/user/${m%:*} as_user "${m%:*}" "${m#*:}" systemctl --user "$@"
+    fi
+}

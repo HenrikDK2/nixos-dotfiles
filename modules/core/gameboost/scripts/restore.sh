@@ -63,3 +63,36 @@ restore_state() {
         fi
     done
 }
+
+# restore_units: put back the unit properties start.sh changed at runtime
+# ($UNITS: "MANAGER<TAB>UNIT<TAB>PROP<TAB>ORIGINAL", the first record of each
+# property counts; an empty ORIGINAL resets it). A unit that is gone (a
+# closed app's scope) has nothing to restore. Runtime properties also go
+# away at reboot by themselves.
+restore_units() {
+    local m unit prop orig key dir
+    local -A seen=()
+    [ -f "$UNITS" ] || return 0
+    while IFS=$'\t' read -r m unit prop orig; do
+        key=$m/$unit/$prop
+        [[ -n $prop && -z ${seen[$key]+x} ]] || continue
+        seen[$key]=1
+        if unit_ctl "$m" set-property --runtime "$unit" "$prop=$orig" 2>/dev/null; then
+            RESTORED=$((RESTORED + 1))
+            # set-property also left a runtime drop-in with the value, which
+            # would override a later change of the unit's configuration until
+            # reboot. The value stays applied without it, and a change of the
+            # configuration comes with the daemon-reload that drops it.
+            if [[ $m == system ]]; then
+                dir=/run/systemd/system.control
+            else
+                dir=/run/user/${m%:*}/systemd/user.control
+            fi
+            rm -f "$dir/$unit.d/50-$prop.conf"
+            rmdir "$dir/$unit.d" 2>/dev/null
+        elif [[ $(unit_ctl "$m" show -p LoadState --value "$unit" 2>/dev/null) == loaded ]]; then
+            echo "<4>gameboost: could not restore $prop of $unit to '$orig'"
+            FAILED=$((FAILED + 1))
+        fi
+    done < "$UNITS"
+}

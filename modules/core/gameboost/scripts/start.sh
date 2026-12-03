@@ -2,14 +2,16 @@
 
 # Original values, restored by exit.sh.
 STATE=/run/gameboost/state
-# CUPS units stopped for the game, for exit.sh.
-CUPS_STOPPED=/run/gameboost/cups
 # Marks background.slice as frozen by GameBoost, for exit.sh.
 FROZEN=/run/gameboost/frozen
 # The user and the desktop parts unloaded for the game, for exit.sh.
 DESKTOP=/run/gameboost/desktop
-# The render thread picked for this game session: "TID STARTTIME".
+# The render thread picked for this game session: "TID STARTTIME OLDSLACK".
 RENDER=/run/gameboost/render
+# Unit properties changed at runtime, for exit.sh (see set_unit_prop).
+UNITS=/run/gameboost/units
+# The game's transient scope: "UID GID UNIT" (see game_scope).
+SCOPE=/run/gameboost/scope
 FLAG=/run/gameboost/running.flag
 
 # as_user, shared by the hook scripts.
@@ -42,6 +44,7 @@ load_saved() {
         fi
         [ -n "$f" ] && SAVED[$f]=1   # empty subscript would abort main
     done < "$STATE"
+    load_units
 }
 
 # is_saved FILE: true if FILE has a record. If $STATE was removed meanwhile
@@ -90,6 +93,43 @@ set_saved() {
     fi
     write_failed "$1" "$2"
     return 1
+}
+
+# $UNITS records, one per line: "MANAGER<TAB>UNIT<TAB>PROP<TAB>ORIGINAL",
+# MANAGER "system" or the user manager's "UID:GID" (unit_ctl). Each is
+# written before the change; exit.sh puts ORIGINAL back from the first record
+# of each property (empty: the property's default). Runtime properties
+# (/run/systemd/*.control) survive a daemon-reload, unlike a raw cgroupfs
+# write, and go away at reboot.
+declare -A UNIT_SAVED=()
+
+# set_unit_prop MANAGER UNIT PROP VALUE: record PROP's current value (once)
+# and set VALUE at runtime. False if UNIT isn't loaded or the change failed.
+set_unit_prop() {
+    local m=$1 unit=$2 prop=$3 key=$1/$2/$3 line load='' orig=''
+    [ -f "$UNITS" ] || UNIT_SAVED=()   # exit.sh of a previous game removed it
+    if [[ -z ${UNIT_SAVED[$key]+x} ]]; then
+        while IFS= read -r line; do
+            case $line in
+                LoadState=*) load=${line#*=} ;;
+                "$prop"=*) orig=${line#*=} ;;
+            esac
+        done < <(unit_ctl "$m" show -p LoadState -p "$prop" "$unit" 2>/dev/null)
+        [[ $load == loaded ]] || return 1
+        [[ $orig == '[not set]' ]] && orig=''
+        printf '%s\t%s\t%s\t%s\n' "$m" "$unit" "$prop" "$orig" >> "$UNITS"
+        UNIT_SAVED[$key]=1
+    fi
+    unit_ctl "$m" set-property --runtime "$unit" "$prop=$4" 2>/dev/null
+}
+
+# load_units: UNIT_SAVED from an existing $UNITS (as load_saved).
+load_units() {
+    local m unit prop
+    [ -f "$UNITS" ] || return 0
+    while IFS=$'\t' read -r m unit prop _; do
+        [[ -n $prop ]] && UNIT_SAVED[$m/$unit/$prop]=1
+    done < "$UNITS"
 }
 
 # ppd_drives_cpu: power-profiles-daemon is running and drives the CPU itself
@@ -319,15 +359,18 @@ cgroup_of() {
 }
 
 # boost_cgroup PID: nice only applies within a cgroup; raise the weight of
-# PID's cgroup. cpu.weight only exists where systemd enabled the cpu
-# controller.
+# PID's cgroup. The fallback for processes outside the game scope (see
+# game_scope), whose own CPUWeight does this. cpu.weight only exists where
+# systemd enabled the cpu controller.
 boost_cgroup() {
     local cg
+    [[ -z ${SCOPED[$1]+x} ]] || return 0
     cgroup_of "$1" && [ -n "$REPLY" ] || return 0
     cg=$REPLY
     GAME_CG[$cg]=1
     [ -z "${CG_DONE[$cg]+x}" ] || return 0
     CG_DONE[$cg]=1
+    [[ ${cg##*/} == gameboost-game-*.scope ]] && return 0
     set_saved "/sys/fs/cgroup$cg/cpu.weight" 1000 ||
         echo "gameboost: could not set cpu.weight in $cg (cpu controller off?); CPU weight boost skipped" >&2
 }
@@ -343,6 +386,22 @@ mark_game_cgroups() {
     return 0
 }
 
+# oom_protect PID: under memory pressure the OOM killer picks another
+# process before the game. Only from an inherited default: 0 (started by
+# root), 100 (user@.service) or 200 (a user service, systemd's default for
+# the units of a user manager); Chromium's and CEF's children set their own,
+# higher values. Lowered by 99, not 100, so a lowered value is never one of
+# the defaults and a process the game starts later, which inherits it, is
+# not lowered twice. Mild on purpose: the compositor keeps its default, and a
+# game far below it would outlive the session it runs in. Nothing to
+# restore: the value ends with the process.
+oom_protect() {
+    local adj
+    read -r adj 2>/dev/null < "/proc/$1/oom_score_adj" || return 0
+    case $adj in 0 | 100 | 200) echo $((adj - 99)) 2>/dev/null > "/proc/$1/oom_score_adj" ;; esac
+    return 0
+}
+
 set_process_priority() {
     local pid t comm tids=() io_only=()
     local -A seen=()
@@ -355,6 +414,8 @@ set_process_priority() {
         # wineserver sets its own priority.
         read -r comm 2>/dev/null < "/proc/$pid/comm"
         [[ $comm == wineserver ]] && continue
+
+        oom_protect "$pid"
 
         # Nice is per thread: include every existing thread.
         if wine_sets_nice "$pid"; then
@@ -382,9 +443,90 @@ set_process_priority() {
     done
 }
 
+# The game's processes go into a transient scope of their own,
+# gameboost-game-ROOTPID.scope in the user's app.slice, with CPUWeight=1000:
+# the weight boost then works without touching Steam's (or the launcher's)
+# cgroup, and systemd enables the cpu controller along the way, which a raw
+# cpu.weight write needs and a stock user manager doesn't do. Steam follows
+# the game by its reaper process, not its cgroup, and pressure-vessel keeps
+# the host's cgroup namespace, so moving the processes changes nothing else.
+# Steam's own processes stay where they are. Processes the game starts later
+# follow with gameboostd's follow-ups (adapt.sh scope) or a cg:PID. The scope
+# goes away with its last process: nothing to restore. Without a user
+# manager (a game of a system user), or if systemd refuses, boost_cgroup
+# raises the weight of the cgroup the game is in, as before.
+declare -A SCOPED=()   # PIDs moved (or being moved) into the scope
+
+# scope_call UID GID METHOD SIGNATURE ARG...: call the user manager.
+scope_call() {
+    local uid=$1 gid=$2
+    shift 2
+    as_user "$uid" "$gid" busctl --user --timeout=2 call org.freedesktop.systemd1 \
+        /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager "$@" >/dev/null 2>&1
+}
+
+# game_scope ROOT PID...: move PID... into the scope of the game ROOT
+# started: the one in $SCOPE, else one a PID of the game is already in (a
+# GameBoost restart during the game), else a new one. The scope is
+# delegated: systemd only attaches processes to delegated units.
+game_scope() {
+    local root=$1 uid gid su unit='' pid name cg i
+    local -a pids=()
+    shift
+    read -r uid gid < <(stat -c '%u %g' "/proc/$root" 2>/dev/null) || return 1
+    ((uid >= 1000)) || return 1
+    [ -f "$SCOPE" ] && read -r su _ unit < "$SCOPE" && [[ $su == "$uid" ]] || unit=''
+    for pid; do
+        [[ -z ${SCOPED[$pid]+x} ]] || continue
+        IFS= read -r name 2>/dev/null < "/proc/$pid/comm" || continue
+        case $name in steam | steamwebhelper) continue ;; esac
+        cgroup_of "$pid" || continue
+        cg=$REPLY
+        # Only the user manager's own processes can be moved by it.
+        [[ $cg == /user.slice/user-$uid.slice/user@$uid.service/* ]] || continue
+        if [[ ${cg##*/} == gameboost-game-*.scope ]]; then
+            [[ -n $unit ]] || { unit=${cg##*/}; printf '%s %s %s\n' "$uid" "$gid" "$unit" > "$SCOPE"; }
+            SCOPED[$pid]=1
+            continue
+        fi
+        pids+=("$pid")
+    done
+    ((${#pids[@]})) || return 0
+    # A PID that ended meanwhile fails the whole call: try once more with
+    # the living ones.
+    for i in 1 2; do
+        if [[ -n $unit ]]; then
+            scope_call "$uid" "$gid" AttachProcessesToUnit ssau "$unit" '' \
+                "${#pids[@]}" "${pids[@]}" && break
+        elif scope_call "$uid" "$gid" StartTransientUnit 'ssa(sv)a(sa(sv))' \
+            "gameboost-game-$root.scope" fail 5 PIDs au "${#pids[@]}" "${pids[@]}" \
+            Slice s app.slice CPUWeight t 1000 Delegate b true \
+            Description s 'Game (GameBoost)' 0; then
+            unit=gameboost-game-$root.scope
+            printf '%s %s %s\n' "$uid" "$gid" "$unit" > "$SCOPE"
+            echo "gameboost: game moved into $unit"
+            break
+        fi
+        ((i == 1)) || {
+            echo "gameboost: could not move the game into a scope of its own; raising its cgroup's weight instead" >&2
+            return 1
+        }
+        # The recorded scope ended with its last process: start a new one.
+        [[ -n $unit && ! -d /sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/app.slice/$unit ]] &&
+            unit=''
+        for pid in "${!pids[@]}"; do
+            [ -d "/proc/${pids[pid]}" ] || unset 'pids[pid]'
+        done
+        pids=("${pids[@]}")
+        ((${#pids[@]})) || return 0
+    done
+    for pid in "${pids[@]}"; do SCOPED[$pid]=1; done
+}
+
 # boost_tree ROOT...: priorities for the game PIDs and all their descendants.
 boost_tree() {
     tree_pids "$@"
+    game_scope "$1" "${TREE[@]}"
     set_process_priority "${TREE[@]}"
 }
 
@@ -495,25 +637,6 @@ boost_render_thread() {
     echo "gameboost: render thread $tid ($best_name): slice ${RENDER_SLICE_NS} ns${old:+ (was $old)}"
 }
 
-# Printing waits until the game ends: cupsd idle-exits on its own, but its
-# socket would start it again for the next job. Stop both and let exit.sh
-# start what was running.
-stop_cups() {
-    local unit state states active=()
-    # One query for both: a state line per unit, in order. Active as for
-    # is-active's exit status: active, reloading or refreshing.
-    { states=$(systemctl is-active cups.socket cups.service); } 2>/dev/null
-    states+=$'\n'
-    for unit in cups.socket cups.service; do
-        state=${states%%$'\n'*}
-        states=${states#*$'\n'}
-        case $state in active | reloading | refreshing) active+=("$unit") ;; esac
-    done
-    ((${#active[@]})) || return 0
-    printf '%s\n' "${active[@]}" > "$CUPS_STOPPED"
-    systemctl stop --no-block "${active[@]}"
-}
-
 # The maintenance gate only blocks new runs; an upgrade, GC or optimise that
 # is already running would keep taking cores, memory bandwidth and I/O beside
 # the game. Freeze the whole slice: systemd refuses to freeze single units
@@ -531,28 +654,88 @@ freeze_maintenance() {
 }
 
 # is_game_cg PATH: PATH (relative to /sys/fs/cgroup) is, or contains, a game
-# cgroup (from boost_tree or mark_game_cgroups).
+# cgroup (from boost_tree or mark_game_cgroups), or a game scope.
 is_game_cg() {
     local k
+    [[ ${1##*/} == gameboost-game-*.scope ]] && return 0
     for k in "${!GAME_CG[@]}"; do [[ $k == "$1" || $k == "$1"/* ]] && return 0; done
     return 1
 }
 
 # Thunderbird and qBittorrent get only CPU time the game leaves free:
-# cpu.idle makes the cgroup SCHED_IDLE, cpu.weight 1 is the fallback without
-# it. Weight first: the kernel rejects weight writes on an idle cgroup (and
-# exit.sh restores newest first, so idle goes back to 0 before the weight).
-# Matched by cgroup, since the processes are the wrappers' .thunderbird-wr
-# and .qbittorrent-wr. Runs after boost_tree so game cgroups are skipped.
+# CPUWeight=idle on their unit (cpu.idle=1: the cgroup is SCHED_IDLE),
+# through their user manager, so a daemon-reload (a rebuild, Home Manager)
+# doesn't undo it. Without the user manager, raw writes: cpu.idle, with
+# cpu.weight 1 as the fallback without it; weight first, since the kernel
+# rejects weight writes on an idle cgroup (and exit.sh restores newest first,
+# so idle goes back to 0 before the weight). Matched by cgroup, since the
+# processes are the wrappers' .thunderbird-wr and .qbittorrent-wr. Runs after
+# boost_tree so game cgroups are skipped.
 deprioritize_background() {
-    local cg
+    local cg uid
     for cg in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/app-*[tT]hunderbird* \
               /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/app-*[qQ][bB]ittorrent*; do
         [ -d "$cg" ] || continue   # an unmatched glob stays literal
         is_game_cg "${cg#/sys/fs/cgroup}" && continue
+        uid=${cg#*/user@}
+        uid=${uid%%.service/*}
+        gid_of "$uid" && set_unit_prop "$uid:$REPLY" "${cg##*/}" CPUWeight idle && continue
         set_saved "$cg/cpu.weight" 1
         set_saved "$cg/cpu.idle" 1
     done
+}
+
+# Nix builds started by hand (nixos-rebuild, nix build) run in nix-daemon's
+# builds.slice (default.nix), a sibling of the game's user.slice that
+# competes with it at equal weight: its SCHED_BATCH and idle I/O class
+# (nix.nix) don't help across slices. CPUWeight=idle on the slice gives
+# builds only CPU time the game leaves free (cpu.idle only counts against a
+# cgroup's siblings, so it has to be set at this level, not on the service in
+# it); it keeps a minimal weight, so a build holding a lock still moves.
+demote_nix_daemon() {
+    set_unit_prop system builds.slice CPUWeight idle
+}
+
+# x3d_frequency_cpus: REPLY = the CPUs of the L3 domain with the smaller
+# cache on a dual-CCD X3D part (the frequency CCD; amd_x3d_vcache drives the
+# choice between the two); false on any other CPU.
+x3d_frequency_cpus() {
+    local d list size f
+    local -A sizes=()
+    for f in /sys/bus/platform/drivers/amd_x3d_vcache/*:*; do
+        [ -e "$f" ] && break
+    done
+    [ -e "$f" ] || return 1
+    for d in /sys/devices/system/cpu/cpu[0-9]*/cache/index3; do
+        { read -r list < "$d/shared_cpu_list" && read -r size < "$d/size"; } 2>/dev/null || continue
+        size=${size%K}
+        [[ $size == +([0-9]) ]] && sizes[$list]=$size
+    done
+    ((${#sizes[@]} == 2)) || return 1
+    local -a lists=("${!sizes[@]}")
+    local a=${sizes[${lists[0]}]} b=${sizes[${lists[1]}]}
+    ((a != b)) || return 1
+    if ((a < b)); then REPLY=${lists[0]}; else REPLY=${lists[1]}; fi
+}
+
+# The screen doesn't dim, lock or suspend while a game runs, also when it is
+# played with a controller only: SDL games inhibit idle on their own, Wine
+# and many others don't. gameboost-inhibit@UID holds the desktop's idle
+# inhibitions as the game's user until exit.sh stops it.
+inhibit_idle() {
+    local uid
+    uid=$(stat -c %u "/proc/$1" 2>/dev/null) || return 0
+    ((uid >= 1000)) || return 0
+    systemctl start --no-block "gameboost-inhibit@$uid.service" 2>/dev/null
+}
+
+# Background work (maintenance, nix builds) stays off the V-Cache CCD the
+# game is steered to (amd_x3d_mode), where it would evict the game's cache
+# lines. Does nothing on other CPUs.
+confine_background() {
+    x3d_frequency_cpus || return 0
+    set_unit_prop system nix-daemon.service AllowedCPUs "$REPLY"
+    set_unit_prop system background.slice AllowedCPUs "$REPLY"
 }
 
 # Move other apps' cold memory into zram while the game loads, instead of the
@@ -754,9 +937,12 @@ main() {
 
     # After the boost, which never waits for these; anything that can block
     # runs in the background.
-    stop_cups
+    systemctl start --no-block gameboost-game.target 2>/dev/null
     freeze_maintenance
     deprioritize_background
+    demote_nix_daemon
+    confine_background
+    inhibit_idle "$1"
     ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; reclaim_idle_apps ) &
     trim_desktop "$1" &
     summary

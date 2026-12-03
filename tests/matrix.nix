@@ -80,6 +80,18 @@ let
         gameboost-ac = hasInfix "SIGUSR2" cfg.systemd.services.gameboost-ac.serviceConfig.ExecStart
           && hasInfix "gameboost-ac.service" cfg.services.udev.extraRules;
         gameboost-hold-released = cfg.systemd.services.gameboost-hold.serviceConfig.SuccessExitStatus == "3";
+        # Game mode's targets; printing follows the idle one, which only
+        # gameboost.service starts (a switch must not pull it in mid-game).
+        gameboost-targets = elem "gameboost-idle.target" cfg.systemd.targets.gameboost-game.conflicts
+          && cfg.systemd.targets.gameboost-idle.wantedBy == [ ]
+          && hasInfix "gameboost-idle.target" cfg.systemd.services.gameboost.serviceConfig.ExecStartPre
+          && (!cfg.services.printing.enable
+              || (elem "gameboost-idle.target" cfg.systemd.sockets.cups.partOf
+                  && cfg.systemd.sockets.cups.wantedBy == [ "gameboost-idle.target" ]));
+        # Nix builds in a top-level slice GameBoost can demote.
+        gameboost-builds-slice = cfg.systemd.services.nix-daemon.serviceConfig.Slice == "builds.slice";
+        gameboost-inhibit = cfg.systemd.services."gameboost-inhibit@".serviceConfig.User == "%i"
+          && elem "gameboost.service" cfg.systemd.services."gameboost-inhibit@".partOf;
         no-gamemode = !cfg.programs.gamemode.enable;
       };
     };

@@ -64,8 +64,23 @@ fi
 if systemctl is-active --quiet gameboost-pmqos.service 2>/dev/null; then
     echo "  cpu idle: deep C-states blocked (PM QoS limit held)"
 fi
-if [[ -s ${state%/*}/cups ]]; then
+if systemctl is-active --quiet gameboost-game.target 2>/dev/null; then
+    echo "  stopped:  what gameboost-idle.target starts (printing) until the game ends"
+elif [[ -s ${state%/*}/cups ]]; then
     echo "  printing: CUPS stopped until the game ends"
+fi
+if [[ -s ${state%/*}/scope ]] && read -r _ _ scope < "${state%/*}/scope"; then
+    echo "  scope:    the game runs in $scope (CPUWeight=1000)"
+fi
+# Unit properties changed for the game: "MANAGER<TAB>UNIT<TAB>PROP<TAB>ORIGINAL".
+if [[ -s ${state%/*}/units ]]; then
+    declare -A useen=()
+    while IFS=$'\t' read -r m unit prop orig; do
+        [[ -n $prop && -z ${useen[$m/$unit/$prop]+x} ]] || continue
+        useen[$m/$unit/$prop]=1
+        [[ $m == system ]] && who='' || who=" (user ${m%:*})"
+        printf '  unit:     %s %s: %s -> set for the game%s\n' "$unit" "$prop" "${orig:-default}" "$who"
+    done < "${state%/*}/units"
 fi
 
 [[ -s $state ]] || exit 0

@@ -18,6 +18,10 @@ FROZEN=$RUN/frozen
 DESKTOP=$RUN/desktop
 # The render thread start.sh picked.
 RENDER=$RUN/render
+# Unit properties start.sh changed.
+UNITS=$RUN/units
+# The game's transient scope.
+SCOPE=$RUN/scope
 FLAG=$RUN/running.flag
 
 # as_user, shared by the hook scripts.
@@ -123,8 +127,8 @@ reset_render_thread() {
     return 0
 }
 
-# Start the CUPS units start.sh stopped (socket first, then the service if
-# cupsd was running).
+# Start the CUPS units an older start.sh stopped (socket first, then the
+# service if cupsd was running); CUPS now follows gameboost-idle.target.
 start_cups() {
     local units=()
     [ -f "$CUPS_STOPPED" ] || return 0
@@ -192,15 +196,20 @@ main() {
     # Nothing to do without game mode or a record (ExecStopPost runs after
     # every stop).
     [ -e "$FLAG" ] || [ -s "$STATE" ] || [ -e "$CUPS_STOPPED" ] || [ -e "$FROZEN" ] ||
-        [ -e "$DESKTOP" ] || return 0
+        [ -e "$DESKTOP" ] || [ -e "$UNITS" ] ||
+        systemctl is-active --quiet gameboost-game.target 2>/dev/null || return 0
 
-    # Both are harmless when not running, or not installed.
-    systemctl stop --no-block gameboost-hold.service gameboost-pmqos.service 2>/dev/null
+    # Harmless when not running, or not installed.
+    systemctl stop --no-block gameboost-hold.service gameboost-pmqos.service \
+        'gameboost-inhibit@*.service' 2>/dev/null
+    # Stops gameboost-game.target, and starts what game mode stopped (CUPS).
+    systemctl start --no-block gameboost-idle.target 2>/dev/null
 
     restore_state
+    restore_units
     reset_render_thread
     # The reclaim marker too: the next game's first reclaim takes 25% again.
-    rm -f "$STATE" "$RENDER" "$RUN/reclaimed"
+    rm -f "$STATE" "$RENDER" "$UNITS" "$SCOPE" "$RUN/reclaimed"
     echo "gameboost: restored $RESTORED, left $LEFT, failed $FAILED"
 
     ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; cleanup_lingering ) &
@@ -208,7 +217,7 @@ main() {
     thaw_maintenance
     start_cups
     # The upgrade and maintenance gates stay closed until here: through the
-    # restores, the thaw and the CUPS start.
+    # restores and the thaw.
     rm -f "$FLAG"
     resume_deferred_upgrade
     # Last, so a slow session bus delays nothing else.

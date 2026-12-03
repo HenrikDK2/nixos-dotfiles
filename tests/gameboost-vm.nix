@@ -147,7 +147,18 @@ pkgs.testers.runNixOSTest {
     machine.wait_for_unit("user@1000.service")
     machine.wait_for_unit("background-work.service")
     machine.wait_until_succeeds("journalctl -u gameboost | grep -q 'Watching exec events'")
-    machine.succeed("systemctl is-active cups.socket")
+    # gameboost.service starts the idle target (ExecStartPre, --no-block).
+    machine.wait_until_succeeds("systemctl is-active gameboost-idle.target")
+    machine.wait_until_succeeds("systemctl is-active cups.socket")
+    # A background app that gets only the CPU time the game leaves free.
+    machine.succeed(
+        "su alice -c 'XDG_RUNTIME_DIR=/run/user/1000 systemd-run --user --scope "
+        "-u app-thunderbird-test sleep 6002' >/dev/null 2>&1 &"
+    )
+    tb = "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-thunderbird-test.scope"
+    machine.wait_until_succeeds(f"test -d {tb}")
+    nix_weight = "/run/systemd/system.control/builds.slice.d/50-CPUWeight.conf"
+    machine.succeed("test \"$(systemctl show -p Slice --value nix-daemon.service)\" = builds.slice")
 
     with subtest("a game is detected and boosted"):
         run_game()
@@ -156,16 +167,33 @@ pkgs.testers.runNixOSTest {
         # The game itself is tracked, not a wrapper that has its path in argv.
         machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
         machine.wait_until_succeeds(f"test \"$(ps -o ni= -p {pid} | tr -d ' ')\" = -11", timeout=60)
-        # The weight boost needs the cpu controller in the game's cgroup.
-        # systemd's user manager enables it only when some unit there asks
-        # for CPU settings, which nothing does here: then start.sh says so.
-        cg = machine.succeed(f"sed -n 's/^0:://p' /proc/{pid}/cgroup").strip()
-        weight = f"/sys/fs/cgroup{cg}/cpu.weight"
+        # The game runs in a scope of its own, whose CPUWeight=1000 also
+        # makes systemd enable the cpu controller for it.
         machine.wait_until_succeeds(
-            f"if [ -e {weight} ]; then grep -qx 1000 {weight}; "
-            "else journalctl -u gameboost -o cat | grep -q 'could not set cpu.weight'; fi",
-            timeout=120,
+            f"grep -q '/app[.]slice/gameboost-game-{pid}[.]scope$' /proc/{pid}/cgroup", timeout=60
         )
+        cg = machine.succeed(f"sed -n 's/^0:://p' /proc/{pid}/cgroup").strip()
+        machine.wait_until_succeeds(f"grep -qx 1000 /sys/fs/cgroup{cg}/cpu.weight")
+        machine.fail("journalctl -u gameboost -o cat | grep -q 'could not move the game'")
+        # Started from root's 0 here; a desktop's 100 or 200 goes down as much.
+        machine.succeed(f"grep -qx -- -99 /proc/{pid}/oom_score_adj")
+        # Game mode's targets, nix-daemon's builds and the background app.
+        machine.wait_until_succeeds("systemctl is-active gameboost-game.target")
+        machine.fail("systemctl is-active gameboost-idle.target")
+        # nixos-rebuild switch starts the active targets again: that pulls
+        # neither the idle target nor CUPS back in mid-game.
+        machine.succeed("systemctl start multi-user.target sockets.target graphical.target")
+        machine.succeed("systemctl is-active gameboost-game.target")
+        machine.fail("systemctl is-active gameboost-idle.target")
+        machine.fail("systemctl is-active cups.socket")
+        machine.wait_until_succeeds(f"grep -qx 'CPUWeight=idle' {nix_weight}")
+        machine.wait_until_succeeds(f"grep -qx 1 {tb}/cpu.idle")
+        # The idle inhibitor ran as alice on her bus; the VM has no desktop
+        # to inhibit, which ends the service cleanly.
+        machine.wait_until_succeeds(
+            "journalctl -u gameboost-inhibit@1000 -o cat | grep -Eq 'Cannot inhibit screen saver|No session bus'"
+        )
+        machine.wait_until_succeeds("test \"$(systemctl show -p Result --value gameboost-inhibit@1000)\" = success")
         machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'applied [0-9]*, failed 0'")
         # Records are "FILE<TAB>ORIGINAL<TAB>APPLIED".
         machine.succeed("awk -F'\\t' 'NF != 3 { exit 1 }' /run/gameboost/state")
@@ -236,14 +264,30 @@ pkgs.testers.runNixOSTest {
         )
         pid = game_pid()
         machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
+        cgroup = lambda p: f"sed -n 's/^0:://p' /proc/{p}/cgroup"
+        machine.wait_until_succeeds(f"{cgroup(pid)} | grep -q '/gameboost-game-[0-9]*[.]scope$'", timeout=60)
+        # Another game process, started outside the game's scope, joins it
+        # (adapt.sh cg:PID): the scope accepts processes later on.
+        run_game(" 590")   # no helper: sleeps 590 s first
+        machine.wait_until_succeeds(f"pgrep -xf '{game} 600 590'", timeout=60)
+        other = machine.succeed(f"pgrep -xf '{game} 600 590'").split()[0]
+        machine.wait_until_succeeds(f"test \"$({cgroup(other)})\" = \"$({cgroup(pid)})\"", timeout=60)
+        machine.fail("journalctl -u gameboost -o cat | grep -q 'could not move the game'")
         # No hook failed during play (adapt.sh runs included).
         machine.fail("journalctl -u gameboost -o cat | grep -E '(start|adapt)[.]sh (exited|killed)'")
 
     with subtest("everything is undone when the game exits"):
         machine.succeed("pkill -xf 'sleep 6001'")
-        machine.succeed(f"kill {pid}")
+        machine.succeed(f"kill {pid} {other}")
         wait_normal_mode()
         machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'restored [0-9]*, left 0, failed 0'")
+        # The unit properties are back to their defaults, the targets swapped.
+        # set-property's runtime drop-in is gone too: it would pin the value.
+        machine.fail(f"test -e {nix_weight}")
+        machine.succeed(f"test ! -e {tb}/cpu.idle || grep -qx 0 {tb}/cpu.idle")
+        machine.fail("test -e /run/gameboost/units")
+        machine.succeed("systemctl is-active gameboost-idle.target")
+        machine.fail("systemctl is-active gameboost-game.target")
 
     with subtest("exit.sh again with the same records changes nothing"):
         machine.succeed("cp /tmp/state.bak /run/gameboost/state")

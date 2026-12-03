@@ -1667,9 +1667,11 @@ enum {
   V_RECLAIM = 16,
   V_RESUME = 32,
   V_AC = 64,
+  V_SCOPE = 128,
 };
-static const char *const verb_names[] = {"render",  "pageout", "tree", "demote",
-                                         "reclaim", "resume",  "ac"};
+static const char *const verb_names[] = {"render",  "pageout", "tree",
+                                         "demote",  "reclaim", "resume",
+                                         "ac",      "scope"};
 #define NVERBS (int)(sizeof verb_names / sizeof *verb_names)
 
 static unsigned adapt_pending, adapt_running;
@@ -1680,12 +1682,16 @@ static int ncg_pids;
 /* Follow-ups, counted from entering game mode (or another game taking
  * over): the render thread is picked once loading is likely over, and again
  * later in case a long load decided it; Steam's helper is paged out once the
- * overlay is set up. */
+ * overlay is set up. Game processes started meanwhile next to the game (in
+ * its launcher's cgroup) join the game's scope at the same times. */
 static const struct {
   int ms;
   unsigned verb;
 } followups[] = {
-    {30000, V_RENDER}, {90000, V_PAGEOUT}, {150000, V_RENDER}, {600000, V_RENDER}};
+    {30000, V_RENDER | V_SCOPE},
+    {90000, V_PAGEOUT},
+    {150000, V_RENDER | V_SCOPE},
+    {600000, V_RENDER | V_SCOPE}};
 #define NFOLLOWUPS (int)(sizeof followups / sizeof *followups)
 static int64_t fu_base;
 static int fu_next = NFOLLOWUPS;
@@ -1833,10 +1839,34 @@ static int wine_sets_nice(pid_t pid) {
   return rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 20;
 }
 
+/* oom_score_adj lowered by 99 from an inherited default (0, 100, 200), as
+ * start.sh's oom_protect. */
+static void oom_protect(pid_t pid) {
+  char path[40], buf[16];
+  snprintf(path, sizeof path, "%d/oom_score_adj", (int)pid);
+  int fd = openat(procfd, path, O_RDWR | O_CLOEXEC);
+  if (fd < 0)
+    return;
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  if (n > 0) {
+    buf[n] = 0;
+    buf[strcspn(buf, "\n")] = 0;
+    const char *to = !strcmp(buf, "0")     ? "-99"
+                     : !strcmp(buf, "100") ? "1"
+                     : !strcmp(buf, "200") ? "101"
+                                           : NULL;
+    if (to)
+      (void)!pwrite(fd, to, strlen(to), 0);
+  }
+  close(fd);
+}
+
 /* Nice -11 for every thread (nice is per thread), unless one is already
- * higher; I/O best effort, level 0. As start.sh's set_process_priority. */
+ * higher; I/O best effort, level 0; OOM bias. As start.sh's
+ * set_process_priority. */
 static void boost_process(pid_t pid, int io_only) {
   char path[32];
+  oom_protect(pid);
   snprintf(path, sizeof path, "%d/task", (int)pid);
   int fd = openat(procfd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (fd < 0)
@@ -2169,7 +2199,8 @@ static void exit_done(void) {
 /* Settings restored by an earlier run that ended without restoring them
  * (killed, or its stop timed out): any of exit.sh's records. */
 static int records_left(void) {
-  static const char *const names[] = {"state", "cups", "frozen", "desktop"};
+  static const char *const names[] = {"state", "cups", "frozen", "desktop",
+                                      "units"};
   char path[4096];
   const char *slash = strrchr(flag_file, '/');
   int dirn = slash ? (int)(slash - flag_file) : 0;

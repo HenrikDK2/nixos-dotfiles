@@ -69,4 +69,54 @@ check g "$(val "$tmp/g")" 5
 out=$(run_restore)
 check rerun-counts "${out##*$'\n'}" "restored=0 left=1 failed=0"
 
+# Unit properties: set_unit_prop records the original once, before the
+# change; restore_units puts back the first record of each property. A fake
+# unit_ctl keeps the properties in files ($tmp/u/UNIT.PROP).
+mkdir "$tmp/u"
+printf 'loaded\n' > "$tmp/u/a.service.LoadState"
+printf '[not set]\n' > "$tmp/u/a.service.CPUWeight"
+printf 'loaded\n' > "$tmp/u/b.slice.LoadState"
+printf '0-7\n' > "$tmp/u/b.slice.AllowedCPUs"
+fake_ctl='
+unit_ctl() {
+    local m=$1 cmd=$2 p unit
+    shift 2
+    case $cmd in
+        show)
+            unit=${!#}
+            while (($# > 1)); do
+                [[ $1 == -p ]] && { p=$2; printf "%s=%s\n" "$p" "$(cat "$tmp/u/$unit.$p" 2>/dev/null)"; shift; }
+                shift
+            done ;;
+        set-property)
+            [[ $1 == --runtime ]] || return 1
+            [ -f "$tmp/u/$2.LoadState" ] || return 1
+            printf "%s\n" "${3#*=}" > "$tmp/u/$2.${3%%=*}"
+            echo "$m" >> "$tmp/u/managers" ;;
+    esac
+}'
+(
+    . "$dir/start.sh"
+    eval "$fake_ctl"
+    UNITS=$tmp/units
+    set_unit_prop system a.service CPUWeight idle
+    set_unit_prop system a.service CPUWeight idle   # again: one record
+    set_unit_prop 1000:100 b.slice AllowedCPUs 8-15
+    set_unit_prop system gone.service CPUWeight idle && echo "FAIL gone: set"
+)
+check unit-records "$(cut -f1-4 "$tmp/units" | tr '\t\n' ',;')" "system,a.service,CPUWeight,;1000:100,b.slice,AllowedCPUs,0-7;"
+check unit-a-set "$(val "$tmp/u/a.service.CPUWeight")" idle
+check unit-b-set "$(val "$tmp/u/b.slice.AllowedCPUs")" 8-15
+out=$(
+    . "$dir/exit.sh"
+    eval "$fake_ctl"
+    UNITS=$tmp/units
+    restore_units
+    echo "restored=$RESTORED failed=$FAILED"
+)
+check unit-restore-counts "$out" "restored=2 failed=0"
+check unit-a-restored "$(val "$tmp/u/a.service.CPUWeight")" ''
+check unit-b-restored "$(val "$tmp/u/b.slice.AllowedCPUs")" 0-7
+check unit-manager "$(tail -n1 "$tmp/u/managers")" 1000:100
+
 exit "$fail"

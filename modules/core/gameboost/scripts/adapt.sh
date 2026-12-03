@@ -8,8 +8,10 @@
 #   render    pick the render thread again (boost_render_thread)
 #   pageout   page out Steam's web helper (pageout_steam_helper)
 #   tree      boost ROOTPIDs and their descendants (a new game took over)
-#   cg:PID    raise the cpu.weight of PID's cgroup (a game process started
-#             in a cgroup of its own; gameboostd boosted the process itself)
+#   scope     move game processes started since into the game's scope
+#   cg:PID    a game process started in a cgroup of its own (gameboostd
+#             boosted the process itself): into the game's scope, else
+#             raise its cgroup's cpu.weight
 #   demote    deprioritize background apps started during the game
 #   reclaim   reclaim memory from other apps (the game stalls on memory);
 #             exit status 3 when there was too little to reclaim
@@ -69,7 +71,13 @@ main() {
                 pageout_steam_helper
                 chrt -o -p 0 "$BASHPID" >/dev/null 2>&1 ;;
             tree) boost_tree "$@" ;;
-            cg) for p in "${cgpids[@]}"; do boost_cgroup "$p"; done ;;
+            scope)
+                tree_pids "$@"
+                game_scope "$1" "${TREE[@]}" ||
+                    for p in "${TREE[@]}"; do boost_cgroup "$p"; done ;;
+            cg)
+                game_scope "$1" "${cgpids[@]}"
+                for p in "${cgpids[@]}"; do boost_cgroup "$p"; done ;;
             demote) mark_game_cgroups "$@"; deprioritize_background ;;
             reclaim)
                 mark_game_cgroups "$@"
