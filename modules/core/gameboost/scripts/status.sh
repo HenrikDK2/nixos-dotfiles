@@ -1,13 +1,67 @@
 # gameboost-status: is game mode on, for which game, and what GameBoost changed.
+#   gameboost-status [--verify]
+# --verify (no game running): check that what the last game mode changed is
+# still as it was restored; lists each value changed since and exits 1.
 
 flag=${GAMEBOOST_FLAG:-/run/gameboost/running.flag}
 state=${GAMEBOOST_STATE:-/run/gameboost/state}
+run=${state%/*}
 
-if [[ ! -e $flag ]]; then
+# read_value, from the package (default.nix puts its path in GPU_SH): the
+# form start.sh records values in.
+# shellcheck source=/dev/null
+. "$GPU_SH"
+
+# current FILE: the file's value now; "gone" if it no longer exists.
+current() {
+    if read_value "$1"; then
+        printf '%s' "$REPLY"
+    elif [[ -e $1 ]]; then
+        printf '?'
+    else
+        printf 'gone'
+    fi
+}
+
+# verify: each file of the last restore ($run/state.last) against the
+# original it was restored to.
+verify() {
+    local line file value now bad=0
+    local -A seen=()
+    if [[ ! -s $run/state.last ]]; then
+        echo "GameBoost: nothing restored since boot"
+        return 0
+    fi
+    while IFS= read -r line; do
+        if [[ $line == *$'\t'*$'\t'* ]]; then
+            file=${line%%$'\t'*} value=${line#*$'\t'} value=${value%$'\t'*}
+        else
+            file=${line%=*} value=${line##*=}
+        fi
+        [[ -n $file && -z ${seen[$file]+x} ]] || continue
+        seen[$file]=1
+        [[ $value == - || ! -e $file ]] && continue
+        now=$(current "$file")
+        [[ $now == "$value" ]] && continue
+        ((bad++)) || echo "GameBoost: changed since the last restore (restored -> now):"
+        printf '  %-48s %s -> %s\n' "${file#/sys/}" "$value" "$now"
+    done < "$run/state.last"
+    ((bad)) && return 1
+    echo "GameBoost: everything is as the last restore left it"
+}
+
+# The flag goes away when game mode ends: opened once, so a game ending
+# right now reads as no game, not as an error.
+if ! exec 3< "$flag"; then
     echo "GameBoost: no game running"
     systemctl is-active --quiet gameboost.service 2>/dev/null ||
         echo "  (gameboost.service is not running)"
+    [[ ${1-} == --verify ]] && { verify; exit; }
     exit 0
+fi 2>/dev/null
+if [[ ${1-} == --verify ]]; then
+    echo "GameBoost: a game is running; --verify checks the restore after it ends" >&2
+    exit 2
 fi
 
 pid='' since='' appid='' exe='' cmd=''
@@ -19,7 +73,8 @@ while IFS='=' read -r key value; do
         exe) exe=$value ;;
         cmd) cmd=$value ;;
     esac
-done < "$flag"
+done <&3
+exec 3<&-
 
 # game_name, from the package (default.nix puts its path in STEAM_SH).
 # shellcheck source=/dev/null
@@ -69,6 +124,21 @@ if systemctl is-active --quiet gameboost-game.target 2>/dev/null; then
 elif [[ -s ${state%/*}/cups ]]; then
     echo "  printing: CUPS stopped until the game ends"
 fi
+if [[ $(systemctl show -p FreezerState --value background.slice 2>/dev/null) == frozen ]]; then
+    echo "  maintenance: background.slice frozen until the game ends"
+fi
+# The desktop record: "UID GID", then "effect|kded|nice NAME VALUE" lines.
+if [[ -s $run/desktop ]]; then
+    declare -A dcount=()
+    while read -r kind _; do
+        case $kind in effect | kded | nice) dcount[$kind]=$((${dcount[$kind]-0} + 1)) ;; esac
+    done < "$run/desktop"
+    d=''
+    [[ -n ${dcount[effect]-} ]] && d+=", ${dcount[effect]} KWin effects unloaded"
+    [[ -n ${dcount[kded]-} ]] && d+=", ${dcount[kded]} kded modules unloaded"
+    [[ -n ${dcount[nice]-} ]] && d+=", compositor priority lowered"
+    [[ -n $d ]] && echo "  desktop:  ${d#, }"
+fi
 if [[ -s ${state%/*}/scope ]] && read -r _ _ scope < "${state%/*}/scope"; then
     echo "  scope:    the game runs in $scope (CPUWeight=1000)"
 fi
@@ -84,22 +154,6 @@ if [[ -s ${state%/*}/units ]]; then
 fi
 
 [[ -s $state ]] || exit 0
-
-# read_value, from the package (default.nix puts its path in GPU_SH): the
-# form start.sh records values in.
-# shellcheck source=/dev/null
-. "$GPU_SH"
-
-# current FILE: the file's value now; "gone" if it no longer exists.
-current() {
-    if read_value "$1"; then
-        printf '%s' "$REPLY"
-    elif [[ -e $1 ]]; then
-        printf '?'
-    else
-        printf 'gone'
-    fi
-}
 
 # Originals (first entry per file wins), grouped so per-CPU and per-device
 # files print once: cpu*/cpufreq/scaling_governor  powersave -> performance (x16)

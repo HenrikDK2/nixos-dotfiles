@@ -12,6 +12,8 @@ RENDER=/run/gameboost/render
 UNITS=/run/gameboost/units
 # The game's transient scope: "UID GID UNIT" (see game_scope).
 SCOPE=/run/gameboost/scope
+# System counters at the start of game mode, for exit.sh's session line.
+SESSION=/run/gameboost/session
 FLAG=/run/gameboost/running.flag
 
 # as_user, shared by the hook scripts.
@@ -159,7 +161,15 @@ set_cpu_performance() {
 
     # The hold is released by exit.sh, or by PPD itself if the helper dies.
     # A refused hold (or no PPD) falls back to writing sysfs directly.
-    if ! { ppd_drives_cpu && systemctl start gameboost-hold.service 2>/dev/null; }; then
+    local direct=1
+    if ppd_drives_cpu; then
+        if systemctl start gameboost-hold.service 2>/dev/null; then
+            direct=0
+        else
+            echo "<4>gameboost: power-profiles-daemon did not grant the performance hold; setting the CPU directly" >&2
+        fi
+    fi
+    if ((direct)); then
         # Boost: acpi-cpufreq (global), amd-pstate (per CPU), intel_pstate.
         for f in /sys/devices/system/cpu/cpufreq/boost /sys/devices/system/cpu/cpu*/cpufreq/boost; do
             set_saved "$f" 1
@@ -185,7 +195,12 @@ set_cpu_performance() {
 # ends when the unit stops or the helper dies.
 hold_wakeup_latency() {
     [[ ${GAMEBOOST_PMQOS-} == 1 ]] || return 0
-    systemctl start --no-block gameboost-pmqos.service 2>/dev/null
+    systemctl is-active --quiet gameboost-pmqos.service 2>/dev/null && return 0
+    # In the background: the helper's start can take up to its 5 s timeout.
+    {
+        systemctl start gameboost-pmqos.service 2>/dev/null ||
+            echo "<4>gameboost: the CPU wake-up latency limit could not be set (gameboost-pmqos failed)" >&2
+    } &
 }
 
 # try_write FILE VALUE: write VALUE to a sysfs file; fails if the kernel
@@ -918,6 +933,26 @@ apply_system() {
     fi
 }
 
+# Counters for exit.sh's session line, once per game mode: uptime, the
+# system's pressure stall totals (µs) and swap traffic (pages).
+write_session() {
+    local up line r k cpu='' mem='' io='' sin='' sout=''
+    [ -e "$SESSION" ] && return 0
+    read -r up _ < /proc/uptime || return 0
+    for r in cpu memory io; do
+        while read -r k line; do
+            [[ $k == some ]] || continue
+            line=${line##*total=}
+            case $r in cpu) cpu=$line ;; memory) mem=$line ;; io) io=$line ;; esac
+        done 2>/dev/null < "/proc/pressure/$r"
+    done
+    while read -r k line; do
+        case $k in pswpin) sin=$line ;; pswpout) sout=$line ;; esac
+    done < /proc/vmstat
+    printf 'up=%s cpu=%s memory=%s io=%s pswpin=%s pswpout=%s\n' \
+        "$up" "$cpu" "$mem" "$io" "$sin" "$sout" > "$SESSION"
+}
+
 summary() {
     echo "gameboost: applied $N_APPLIED, failed $N_FAILED"
 }
@@ -931,6 +966,7 @@ main() {
     # "nothing was changed", not "start.sh never ran".
     : >> "$STATE"
     load_saved
+    write_session
 
     boost_tree "$@"
     apply_system

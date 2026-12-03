@@ -399,7 +399,88 @@ pkgs.testers.runNixOSTest {
         machine.succeed("su alice -c 'LUTRIS_GAME_UUID=test /tmp/tool 600' >/dev/null 2>&1 &")
         wait_game_mode()
         machine.succeed("grep -qx exe=tool /run/gameboost/running.flag")
+        out = machine.succeed("gameboost-status")
+        assert "GameBoost: game mode" in out and "game:     tool" in out, out
         machine.succeed("pkill -xf '/tmp/tool 600'")
         wait_normal_mode()
+
+    with subtest("the end of game mode is summed up and can be verified"):
+        machine.wait_until_succeeds(
+            "journalctl -u gameboost -o cat | grep -q 'gameboost: game mode: [0-9]* min'"
+        )
+        out = machine.succeed("gameboost-status --verify")
+        assert "everything is as the last restore left it" in out, out
+        # A value changed after the restore is reported.
+        machine.succeed(
+            "echo restored > /tmp/gb-verify; "
+            "printf '/tmp/gb-verify\\trestored\\tapplied\\n' > /run/gameboost/state.last"
+        )
+        machine.succeed("gameboost-status --verify")
+        machine.succeed("echo changed > /tmp/gb-verify")
+        out = machine.fail("gameboost-status --verify")
+        assert "restored -> changed" in out, out
+
+    with subtest("the daemon stays small and quiet while idle"):
+        # Stopping timers.target leaves its timers running: the units themselves.
+        machine.succeed("systemctl stop background-work.service '*.timer'")
+        main_pid = machine.succeed("systemctl show -p MainPID --value gameboost").strip()
+
+        def switches():
+            return int(machine.succeed(f"awk '/^voluntary_ctxt_switches/ {{ print $2 }}' /proc/{main_pid}/status"))
+
+        time.sleep(5)
+        # Each driver command execs a few processes: one batch per probe.
+        before = switches()
+        time.sleep(30)
+        idle = switches() - before
+        # Its own memory (heap, stack, data): Pss also counts a share of
+        # glibc's code, which depends on how many processes map glibc (few
+        # in this VM, hundreds on a desktop). About 100 KB of it are static
+        # tables (the proc and cgroup caches), 40 KB stack, and the heap
+        # holds the compiled patterns, which glibc's regex makes large: a
+        # game's first match compiles each alternative it tries.
+        def memory():
+            return dict(
+                line.split()[:2] for line in
+                machine.succeed(f"grep -E '^(Rss|Pss|Pss_Anon|Pss_File):' /proc/{main_pid}/smaps_rollup").splitlines()
+            )
+        mem = memory()
+        anon = int(mem["Pss_Anon:"])
+        fds = int(machine.succeed(f"ls /proc/{main_pid}/fd | wc -l"))
+        procs = machine.succeed("cat /sys/fs/cgroup/system.slice/gameboost.service/cgroup.procs").split()
+        comms = sorted(machine.succeed(f"cat /proc/{p}/comm 2>/dev/null || true").strip() for p in procs)
+        print(
+            f"idle: {idle} wake-ups in 30 s, Rss {mem['Rss:']} KB, Pss {mem['Pss:']} KB "
+            f"(own {anon} KB, files {mem['Pss_File:']} KB), {fds} fds, processes {comms}"
+        )
+        assert idle <= 6, f"{idle} wake-ups in 30 s while idle"
+        assert anon <= 1024, f"{anon} KB of its own memory"
+        assert fds <= 8, f"{fds} open fds"
+        assert comms == ["gameboostd"], f"processes left in gameboost.service: {comms}"
+
+        # Exec noise wakes it about once per batch, and it is quiet again
+        # right after.
+        before = switches()
+        t0 = time.time()
+        machine.succeed("for i in $(seq 300); do /run/current-system/sw/bin/true; done")
+        took = time.time() - t0
+        noisy = switches() - before
+        time.sleep(3)
+        before = switches()
+        time.sleep(5)
+        after = switches() - before
+        print(f"exec noise: {noisy} wake-ups over {took:.1f} s, {after} in 5 s after it")
+        assert noisy <= 2 * took + 10, f"{noisy} wake-ups for 300 execs over {took:.1f} s"
+        assert after <= 3, f"{after} wake-ups after the exec noise"
+
+        # Another game changes nothing lasting: no leak per game.
+        run_game()
+        wait_game_mode()
+        machine.succeed(f"kill {game_pid()}")
+        wait_normal_mode()
+        time.sleep(2)
+        grown = int(memory()["Pss_Anon:"]) - anon
+        print(f"own memory after another game: {grown:+d} KB")
+        assert grown <= 64, f"{grown} KB more of its own memory after a game"
   '';
 }

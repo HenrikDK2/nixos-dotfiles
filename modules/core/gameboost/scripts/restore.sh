@@ -7,6 +7,7 @@
 . "${BASH_SOURCE[0]%/*}/gpu.sh"
 
 RESTORED=0 LEFT=0 FAILED=0
+CLEAN=()   # "FILE<TAB>VALUE<TAB>VALUE": at the original value after the restore
 
 # restore_state [GLOB]: put back every file in $STATE (matching GLOB) whose
 # value is still the one start.sh wrote. Each file once, newest record first,
@@ -49,7 +50,7 @@ restore_state() {
         [[ $a == - || $o == - ]] && continue   # never written, or no original
         read_value "$f" || continue   # gone (the game's cgroup): nothing to undo
         cur=$REPLY
-        [[ $cur == "$o" ]] && continue
+        [[ $cur == "$o" ]] && { CLEAN+=("$f"$'\t'"$o"$'\t'"$o"); continue; }
         if [[ $a != '?' && $cur != "$a" ]]; then
             echo "<4>gameboost: $f changed during the game ($a -> $cur), leaving it"
             LEFT=$((LEFT + 1))
@@ -57,6 +58,7 @@ restore_state() {
         fi
         if echo "$o" 2>/dev/null > "$f" && read_value "$f" && [[ $REPLY == "$o" ]]; then
             RESTORED=$((RESTORED + 1))
+            CLEAN+=("$f"$'\t'"$o"$'\t'"$o")
         else
             echo "<4>gameboost: could not restore $f to $o"
             FAILED=$((FAILED + 1))

@@ -22,6 +22,10 @@ RENDER=$RUN/render
 UNITS=$RUN/units
 # The game's transient scope.
 SCOPE=$RUN/scope
+# start.sh's counters at the start of game mode.
+SESSION=$RUN/session
+# The records of the last restore, for gameboost-status --verify.
+LAST=$RUN/state.last
 FLAG=$RUN/running.flag
 
 # as_user, shared by the hook scripts.
@@ -192,6 +196,58 @@ resume_deferred_upgrade() {
     systemctl start --no-block nixos-upgrade.service 2>/dev/null
 }
 
+# log_session: one line on the game mode that ends: how long, the time the
+# system stalled on CPU, memory and I/O, swap traffic, and the temperatures
+# now (CPU and GPU sensors). Fields that can't be read are left out.
+# join SEP WORD...: REPLY = the words separated by SEP.
+join() {
+    local sep=$1
+    shift
+    printf -v REPLY "%s$sep" "$@"
+    REPLY=${REPLY%"$sep"}
+}
+
+log_session() {
+    local up k v r line t name temp out=() temps=()
+    local -A s=()
+    [ -f "$SESSION" ] || return 0
+    read -r line < "$SESSION" || return 0
+    for k in $line; do s[${k%%=*}]=${k#*=}; done
+    read -r up _ < /proc/uptime || return 0
+    up=${up%.*}
+    [[ ${s[up]-} == +([0-9.]) ]] && out+=("$(((up - ${s[up]%.*}) / 60)) min")
+    local stalls=()
+    for r in cpu memory io; do
+        [[ ${s[$r]-} == +([0-9]) ]] || continue
+        while read -r k line; do
+            [[ $k == some ]] || continue
+            v=${line##*total=}
+            [[ $v == +([0-9]) ]] && stalls+=("$r $(((v - s[$r]) / 1000)) ms")
+        done 2>/dev/null < "/proc/pressure/$r"
+    done
+    ((${#stalls[@]})) && join ', ' "${stalls[@]}" && out+=("stalled: $REPLY")
+    while read -r k v; do
+        case $k in
+            pswpin) [[ ${s[pswpin]-} == +([0-9]) ]] && out+=("swap in $(((v - s[pswpin]) * 4 / 1024)) MiB") ;;
+            pswpout) [[ ${s[pswpout]-} == +([0-9]) ]] && out+=("swap out $(((v - s[pswpout]) * 4 / 1024)) MiB") ;;
+        esac
+    done < /proc/vmstat
+    for t in /sys/class/hwmon/hwmon*; do
+        read -r name 2>/dev/null < "$t/name" || continue
+        case $name in k10temp | coretemp | zenpower | amdgpu | nvme) ;; *) continue ;; esac
+        read -r temp 2>/dev/null < "$t/temp1_input" || continue
+        [[ $temp == +([0-9]) ]] && temps+=("$name $((temp / 1000)) C")
+    done
+    ((${#temps[@]})) && join ', ' "${temps[@]}" && out+=("now: $REPLY")
+    ((${#out[@]})) && join '; ' "${out[@]}" && echo "gameboost: game mode: $REPLY"
+    rm -f "$SESSION"
+}
+
+# Undo order across the records: the power hold and PM QoS go first, so the
+# CPU settings restored next aren't fought by them; the sysfs values, the
+# unit properties and the render thread next; CUPS and other idle units
+# with gameboost-idle.target; the maintenance thaw before the gates open
+# (running.flag); the desktop last, since a slow session bus may stall it.
 main() {
     # Nothing to do without game mode or a record (ExecStopPost runs after
     # every stop).
@@ -205,9 +261,13 @@ main() {
     # Stops gameboost-game.target, and starts what game mode stopped (CUPS).
     systemctl start --no-block gameboost-idle.target 2>/dev/null
 
+    log_session
     restore_state
     restore_units
     reset_render_thread
+    # For gameboost-status --verify: the files now at their original value,
+    # restored or found so; not those left alone or failed.
+    [ -s "$STATE" ] && printf '%s\n' "${CLEAN[@]}" > "$LAST"
     # The reclaim marker too: the next game's first reclaim takes 25% again.
     rm -f "$STATE" "$RENDER" "$UNITS" "$SCOPE" "$RUN/reclaimed"
     echo "gameboost: restored $RESTORED, left $LEFT, failed $FAILED"
