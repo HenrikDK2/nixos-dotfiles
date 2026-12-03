@@ -1,6 +1,6 @@
 # CPU and RAM plan
 
-A plan for cutting the CPU time and RAM that this config spends on things nobody is using. Nothing here is applied yet. The rules it follows:
+A plan for cutting the CPU time and RAM that this config spends on things nobody is using. It is now implemented; see [Status](#status) for what differs from the text below and what still needs a check on the machine. The rules it follows:
 
 - No application is replaced. Each one is trimmed to what it is used for here.
 - Anything that has to exist but is only needed now and then starts on demand (socket, D-Bus, path or timer activation, or a GameBoost hook) and stops again on its own. Nothing needs a manual step.
@@ -16,6 +16,33 @@ How it was checked:
 - **Review:** each claim was then checked by independent reviewers who tried to refute it, and a final pass looked for anything the plan missed.
 
 There was no live machine, so **every MB and CPU figure is an estimate**. The stub also hides the CachyOS kernel config and the private Look override, so anything that depends on them says to check the machine first.
+
+## Status
+
+Implemented, except as listed here. The code is authoritative where it differs from a snippet below.
+
+The final review of the implementation changed or dropped these items:
+
+- **1.2 (GTK portal) is not applied.** GTK4 host apps (the LACT GUI, ProtonPlus) read GTK settings only through the Settings portal, and those outrank `settings.ini`. Moved to "Considered and left out".
+- **`MALLOC_ARENA_MAX` is set for lactd only (2.12).** plasmashell and kded6 pass their environment to every app they launch, games included.
+- **Desktop Wi-Fi stays managed (2.12).** `unmanaged = [ "type:wifi" ]` would leave a desktop that uses Wi-Fi offline. Apply it only after `nmcli device` shows no Wi-Fi device.
+- **The battery applet stays in the tray on desktops (2.6).** It was there before, and it also holds the power-profile switcher and peripheral batteries.
+- **`background.slice` uses `MemoryHigh = "4G"`, not 25% (2.12).** A percentage would throttle an evaluation on small-RAM machines.
+- **Zed:** settings are merged by a Home Manager activation step that uses the cached json5 package, instead of `programs.zed-editor`, whose json5 reader isn't cached (no local build). A `settings.json` that doesn't parse is left alone with a warning.
+- **Firefox:** `browser.discovery.enabled` is not set; it belongs to the Add-ons Manager, which stays untouched.
+- **Empty boot one-shots:** `post-boot`, `linger-users` and `network-local-commands` are disabled only while they have nothing to do, so they come back if their inputs are ever set.
+- **GameBoost (3.3, 3.4):**
+  - The reclaim write has no fallback, since kernel 7.3 accepts `swappiness=`.
+  - `trim_desktop` and `restore_desktop` share a lock, so an early game exit can't leave an effect unloaded.
+  - Every session-bus call has a 2 s timeout.
+
+Not implemented on purpose:
+
+- `steam_dev.cfg`: optional, and unverified.
+- GameBoost patterns built in Nix: saves one short bash process per boot, and would mean restructuring game detection.
+- LVM, the shutdown ramfs and the kvm blacklist: they wait for the checks on the machine listed below.
+
+Evaluated with the real flake, including the v3 repo. These were built: the GameBoost package, the upgrade gate (shellcheck) and the wallpapers. The GameBoost hooks, the trim/restore race and the Zed merge were exercised with stubs. Still to see on the machine: everything under [Check on the machine](#check-on-the-machine-before-applying) and [Measuring](#measuring).
 
 ## Where it goes today
 
@@ -87,7 +114,7 @@ This item depends on 2.6: the print-manager tray applet also connects to CUPS, a
   - colord printer profiles.
   - Printing, queues and the Printers settings page keep working.
 
-### 1.2 No GTK portal in Plasma
+### 1.2 No GTK portal in Plasma (not applied, see Status)
 
 plasma-workspace's `kde-portals.conf` says `Settings=kde;gtk;`, so xdg-desktop-portal starts the GTK backend (GTK3 + dconf) and keeps it for the session. A system copy in `/etc/xdg` wins:
 
@@ -221,7 +248,8 @@ The user-unit masks go into the existing `systemd.user.services` block in `syste
 ```nix
 # Document portal: exposes host files to Flatpak/Snap apps (and FileTransfer
 # for dragging into them). None are installed; xdg-desktop-portal only logs
-# "No document portal" once at start. xdg-permission-store stays.
+# "Document portal fuse mount point unknown" once at start and carries on.
+# xdg-permission-store stays.
 xdg-document-portal.enable = false;
 kde-baloo.enable = false;
 plasma-startupsound.enable = false;
@@ -437,7 +465,7 @@ plasma-manager writes `extraItems` but never `knownItems`, so Plasma auto-adds e
 Listing them as known keeps the tray exactly as declared. plasma-manager's typed `systemTray` module can't set `knownItems` at the locked revision, so replace it with the generic widget form, which writes the same keys:
 
 ```nix
-# home/programs/desktop/plasma/panels.nix (arguments: { lib, helpers, ... })
+# home/programs/desktop/plasma/panels.nix
 {
   name = "org.kde.plasma.systemtray";
   config.General = {
@@ -448,7 +476,8 @@ Listing them as known keeps the tray exactly as declared. plasma-manager's typed
       "org.kde.plasma.networkmanagement"
       "org.kde.plasma.notifications"
       "org.kde.plasma.volume"
-    ] ++ lib.optional helpers.isLaptop "org.kde.plasma.battery";
+      "org.kde.plasma.battery"            # also the power-profile switcher and peripheral batteries
+    ];
     knownItems = [
       "org.kde.plasma.battery" "org.kde.plasma.brightness" "org.kde.plasma.cameraindicator"
       "org.kde.plasma.clipboard" "org.kde.plasma.devicenotifier" "org.kde.plasma.dwellclicker"
@@ -480,7 +509,7 @@ Task-manager hover previews stay (decided). They cost nothing while a fullscreen
 | Thunderbird | In `policies.Preferences` (`Status = "default"`), decided: `mailnews.database.global.indexer.enabled = false`, `mail.chat.enabled = false`, `mail.shell.checkDefaultClient = false`. Optional: the `DisableChat` policy. Delete the dead `programs.thunderbird.settings` block (no HM profiles are declared, so it is never written). | Indexing bursts after every mail batch, 20–80 MB, and the sqlite file stops growing | Global search; Quick Filter and folder search stay. Chat. |
 | Firefox | `profiles.default.settings`, below | 70–150 MB idle, more with many tabs | See below |
 | qBittorrent | Merge keys into the *existing* config with crudini, only while qBittorrent isn't running (below). The seed is copied with `cp -n`, so changes to it never arrive. | Fewer UI refresh timers, no LAN discovery multicast, no speed-graph sampling | Peer discovery on the LAN; the speed graph |
-| Zed | `programs.zed-editor` with `userSettings` (merged into the mutable settings.json): `telemetry = { diagnostics = false; metrics = false; }; disable_ai = true; git.inline_blame.enabled = false;` Remove `zed-editor` from `home.packages` in `development/default.nix`; the module installs it. | git blame once per opened file and again 2 s after each edit; per-keystroke prediction requests; telemetry | Inline blame (still available as a command), AI features |
+| Zed | A Home Manager activation step merges `telemetry = { diagnostics = false; metrics = false; }; disable_ai = true; git.inline_blame.enabled = false;` into the mutable settings.json (the same merge `programs.zed-editor.userSettings` does, with the cached json5 reader). | git blame once per opened file and again 2 s after each edit; per-keystroke prediction requests; telemetry | Inline blame (still available as a command), AI features |
 | Steam | Autostart `Exec`: add `>/dev/null 2>&1` inside the `bash -c` quotes | journald writes for Steam's constant console output | Steam keeps its own logs in `~/.local/share/Steam/logs` |
 | Steam (optional) | `xdg.dataFile."Steam/steam_dev.cfg".text = "unShaderBackgroundProcessingThreads 4\n";` | Caps background fossilize_replay at 4 workers (each 100–500 MB) | Shader backlogs finish later. Undocumented Valve setting; whether Steam honours it is unverified. |
 
@@ -507,7 +536,6 @@ Firefox (upstream Linux defaults: 3 spare Fission processes, a preloaded new tab
 "browser.newtabpage.activity-stream.feeds.weatherfeed" = false;
 "browser.newtabpage.activity-stream.showWeather" = false;
 "browser.region.update.enabled" = false;
-"browser.discovery.enabled" = false;
 ```
 
 Firefox loses:
@@ -637,11 +665,11 @@ One ordering change to check: the script ran after NetworkManager, while systemd
 
 | Change | Where | Gain | Note |
 |---|---|---|---|
-| `MALLOC_ARENA_MAX=2` for plasmashell, kded6 and lactd | `systemd.user.services.plasma-plasmashell = { overrideStrategy = "asDropin"; enableDefaultPath = false; environment.MALLOC_ARENA_MAX = "2"; };` (same for `plasma-kded6`); `systemd.services.lactd.environment.MALLOC_ARENA_MAX = "2";` | 25–80 MB of fragmented glibc arenas | Plasma's user units come from `share/systemd/user`. Without `asDropin`, NixOS writes a full unit that shadows the real one. lactd is in `systemd.packages`, so it gets a drop-in by itself. Never for KWin, PipeWire or games. |
+| `MALLOC_ARENA_MAX=2` for lactd | `systemd.services.lactd.environment.MALLOC_ARENA_MAX = "2";` | Fewer fragmented glibc arenas | lactd is in `systemd.packages`, so it gets a drop-in by itself. Not for plasmashell or kded6: they pass their environment to every app they launch. |
 | `nix.daemonCPUSchedPolicy = "batch"; nix.daemonIOSchedClass = "idle";` | `system/configuration.nix` | Your own `nix build`/`nix shell` builds stop competing with the game and desktop | Root jobs already run in `background.slice`. The I/O class only matters on SATA disks; NVMe with the `none` scheduler ignores it. |
-| `systemd.slices.background.sliceConfig.MemoryHigh = "25%";` | `system/configuration.nix` | Upgrades, GC and optimise reclaim within their own cgroup first, instead of evicting the desktop's and Steam's page cache | Throttles, never kills. Counts anonymous memory as well as page cache, so on machines with less than about 16 GB use an absolute value such as `"4G"`, so an evaluation (1.5–3 GB) fits. |
+| `systemd.slices.background.sliceConfig.MemoryHigh = "4G";` | `system/configuration.nix` | Upgrades, GC and optimise reclaim within their own cgroup first, instead of evicting the desktop's and Steam's page cache | Throttles, never kills. Counts anonymous memory as well as page cache; an absolute size that an evaluation (1.5–3 GB) fits in on any machine. |
 | `services.upower.noPollBatteries = lib.mkIf (!helpers.isLaptop) true;` | `desktop.nix` (add `helpers` to the arguments) | Periodic peripheral battery refresh | HID batteries report by uevent |
-| `networking.networkmanager.unmanaged = lib.mkIf (!helpers.isLaptop) [ "type:wifi" ];` | `network.nix` | No Wi-Fi scans, and wpa_supplicant is never D-Bus activated | Only if the desktop has a Wi-Fi chip (`nmcli device`) |
+| `networking.networkmanager.unmanaged = lib.mkIf (!helpers.isLaptop) [ "type:wifi" ];` | `network.nix` | No Wi-Fi scans, and wpa_supplicant is never D-Bus activated | **Not applied.** Only after `nmcli device` shows no Wi-Fi device on the desktop; otherwise it leaves Wi-Fi offline. |
 | udev hdparm rule: `ACTION=="add"` instead of `"add\|change"` | `udev.nix` | A few forks per trigger | |
 | GameBoost patterns built in Nix and validated in the derivation; ExecStart runs `gameboostd` directly | `gameboost/default.nix` | One bash and one `gameboostd -n` per boot | A bad pattern then fails the build, not the service |
 
@@ -957,6 +985,8 @@ Undo: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the
 | Trimming Kickoff's KRunner plugins | No idle cost: they only work while you type in Kickoff, and leave nothing running. |
 | CPU on `balanced` outside games | latency.md keeps `performance` on purpose, and it is an energy item, not CPU time or RAM. |
 | Per-unit `MemoryHigh` instead of the slice | It would leave the upgrade's page cache unbounded, which is the main thing the slice limit protects against. |
+| No GTK Settings portal (1.2) | GTK4 host apps (the LACT GUI, ProtonPlus) read GTK settings only through it, and those outrank `settings.ini`. |
+| `MALLOC_ARENA_MAX` for plasmashell and kded6 | Every app launched from Plasma, games included, would inherit it. |
 | Dropping the DuckDuckGo Privacy Essentials and ClearURLs extensions | Decided: the Firefox extensions stay as they are. |
 | Firefox Fission off | The largest Firefox RAM win, but it removes site isolation (Spectre-class protection). |
 | Replacing Discord with OpenAsar/Vencord, or Steam with another client | Replaces applications. |
@@ -988,7 +1018,7 @@ Nothing in this list is part of the plan. Each would mean a local build, so they
 
 Phases 1 and 2, as decided:
 
-- **RAM:** about 200–500 MB less resident at idle. That comes from cupsd and colord, the GTK and document portals, the kded modules, the auto-added tray applets, WirePlumber's monitors, speech-dispatcher, Tidal's server, the Firefox spares, Thunderbird's indexer, glibc arenas and the journal. nix-daemon's 10–30 MB is gone too.
+- **RAM:** about 150–400 MB less resident at idle. That comes from cupsd and colord, the document portal, the kded modules, the auto-added tray applets, WirePlumber's monitors, speech-dispatcher, Tidal's server, the Firefox spares, Thunderbird's indexer and the journal. nix-daemon's 10–30 MB is gone too.
 - **Boot and login:** a few seconds shorter. 2–5 s less CPU per boot, and another 1–4 s per login from the plasma-manager re-runs, the splash and DrKonqi.
 - **Per event:** no BPF accounting per packet (Phase 4), no shell script per network event, and no IRQ thread wake-up per interrupt while `xhciIrqPriority` is off.
 - **Background:** Tidal's polling halved and throttled when hidden; no Gloda indexing bursts; no daily re-evaluation of an unchanged system.
