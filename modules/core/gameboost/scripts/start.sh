@@ -662,6 +662,9 @@ boost_render_thread() {
         read -r run _ < "$t/schedstat" || continue
         d=$((run - t0[$t]))
         [[ $t == */task/"$old" ]] && old_d=$d
+        # A thread no busier than both picks so far can change neither:
+        # skip its comm read (most threads of a game are idle).
+        ((d > best_d || d > pref_d)) || continue
         read -r name < "$t/comm" || continue
         case $name in
             wineserver | dxvk-shader* | dxvk-submit | dxvk-queue | dxvk-frame | vkd3d* | *Worker* | *worker* | TaskGraph* | *Pool*) continue ;;
