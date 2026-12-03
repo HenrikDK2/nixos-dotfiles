@@ -11,13 +11,9 @@
 
 readonly ID_FILE=/run/gameboost/notify-id
 
-# as_user UID GID CMD...: run CMD as the user, on their session bus.
-as_user() {
-    local uid=$1 gid=$2
-    shift 2
-    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" DISPLAY=:0 \
-        setpriv --reuid="$uid" --regid="$gid" --init-groups "$@"
-}
+# as_user, shared by the hook scripts.
+# shellcheck source=session.sh
+. "${BASH_SOURCE[0]%/*}/session.sh"
 
 # send UID GID MESSAGE
 send() {

@@ -35,6 +35,8 @@ let
       install -m755 gameboostd gameboost-hold gameboost-pmqos \
         scripts/main.sh scripts/start.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
+      # Sourced by the hook scripts, not run.
+      install -m644 scripts/session.sh "$out/libexec/gameboost/"
 
       runHook postInstall
     '';

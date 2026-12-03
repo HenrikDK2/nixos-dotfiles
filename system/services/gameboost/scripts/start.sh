@@ -4,7 +4,15 @@
 STATE=/run/gameboost/state
 # CUPS units stopped for the game, for exit.sh.
 CUPS_STOPPED=/run/gameboost/cups
+# Marks background.slice as frozen by GameBoost, for exit.sh.
+FROZEN=/run/gameboost/frozen
+# The user and the desktop parts unloaded for the game, for exit.sh.
+DESKTOP=/run/gameboost/desktop
 FLAG=/run/gameboost/running.flag
+
+# as_user, shared by the hook scripts.
+# shellcheck source=session.sh
+. "${BASH_SOURCE[0]%/*}/session.sh"
 
 # Files whose original value is already in $STATE. Seeded from an existing
 # $STATE so originals left by an interrupted run are never overwritten.
@@ -390,9 +398,9 @@ follow_up() {
     done
 }
 
-# Printing waits until the game ends: Plasma's print-manager keeps cupsd
-# running for the whole session, so stop it (and its socket, which would
-# start it again) and let exit.sh start what was running.
+# Printing waits until the game ends: cupsd idle-exits on its own, but its
+# socket would start it again for the next job. Stop both and let exit.sh
+# start what was running.
 stop_cups() {
     local unit state states active=()
     # One query for both: a state line per unit, in order. Active as for
@@ -407,6 +415,95 @@ stop_cups() {
     ((${#active[@]})) || return 0
     printf '%s\n' "${active[@]}" > "$CUPS_STOPPED"
     systemctl stop --no-block "${active[@]}"
+}
+
+# The maintenance gate only blocks new runs; an upgrade, GC or optimise that
+# is already running would keep taking cores, memory bandwidth and I/O beside
+# the game. Freeze the whole slice: systemd refuses to freeze single units
+# that are inactive or have a job queued, and units started into a frozen
+# slice start frozen. The freeze reply waits until the cgroup is frozen, so it
+# runs in the background; if the game ended meanwhile (exit.sh's thaw may
+# have come first), thaw again.
+freeze_maintenance() {
+    systemctl is-active --quiet background.slice || return 0
+    : > "$FROZEN"
+    {
+        systemctl freeze background.slice
+        [ -f "$FLAG" ] || systemctl thaw background.slice
+    } 2>/dev/null &
+}
+
+# is_game_cg PATH: PATH (relative to /sys/fs/cgroup) is, or contains, a game
+# cgroup (one boost_tree put in CG_DONE).
+is_game_cg() {
+    local k
+    for k in "${!CG_DONE[@]}"; do [[ $k == "$1" || $k == "$1"/* ]] && return 0; done
+    return 1
+}
+
+# Thunderbird and qBittorrent get only CPU time the game leaves free:
+# cpu.idle makes the cgroup SCHED_IDLE, cpu.weight 1 is the fallback without
+# it. Weight first: the kernel rejects weight writes on an idle cgroup (and
+# exit.sh restores newest first, so idle goes back to 0 before the weight).
+# Matched by cgroup, since the processes are the wrappers' .thunderbird-wr
+# and .qbittorrent-wr. Runs after boost_tree so game cgroups are skipped.
+deprioritize_background() {
+    local cg
+    for cg in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/app-*[tT]hunderbird* \
+              /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/app-*[qQ][bB]ittorrent*; do
+        [ -d "$cg" ] || continue   # an unmatched glob stays literal
+        is_game_cg "${cg#/sys/fs/cgroup}" && continue
+        set_saved "$cg/cpu.weight" 1
+        set_saved "$cg/cpu.idle" 1
+    done
+}
+
+# Move other apps' cold memory into zram while the game loads, instead of the
+# kernel doing it mid-game under pressure. Run in the background at
+# SCHED_IDLE; the compression cost lands on otherwise idle CPU time.
+reclaim_idle_apps() {
+    local cg cur
+    for cg in /sys/fs/cgroup/user.slice/user-*.slice/user@*.service/app.slice/*/; do
+        cg=${cg%/}
+        is_game_cg "${cg#/sys/fs/cgroup}" && continue   # the game and Steam's scope
+        read -r cur 2>/dev/null < "$cg/memory.current" || continue
+        ((cur > 64 * 1024 * 1024)) || continue
+        # 25% of the app's memory; MGLRU picks the coldest pages. EAGAIN when
+        # it can't reclaim that much is harmless. Kernels without the
+        # swappiness key reject the first write.
+        echo "$((cur / 4)) swappiness=200" > "$cg/memory.reclaim" 2>/dev/null ||
+            echo "$((cur / 4))" > "$cg/memory.reclaim" 2>/dev/null
+    done
+}
+
+# KWin effects that cost during a game: shakecursor checks every pointer
+# motion (thousands per second with a 1-8 kHz mouse), fullscreen animates the
+# game's mode switch, and each scripted effect has its own JS engine.
+TRIM_EFFECTS=(shakecursor fullscreen maximize windowaperture dimscreen startupfeedback)
+
+# trim_desktop PID: unload TRIM_EFFECTS and the freespacenotifier kded module
+# (a disk check every minute) in the session of PID's user. Only what was
+# loaded is recorded, so exit.sh loads exactly that and an effect turned off
+# in System Settings stays off. A record left by a run whose exit.sh never
+# ran is kept: the desktop is still trimmed and those parts now read as not
+# loaded. Stops once game mode has ended, so nothing is unloaded after
+# exit.sh read the record.
+trim_desktop() {
+    local uid gid e r
+    [ -f "$DESKTOP" ] && return 0
+    read -r uid gid < <(stat -c '%u %g' "/proc/$1" 2>/dev/null) || return 0
+    ((uid >= 1000)) || return 0
+    printf '%s %s\n' "$uid" "$gid" > "$DESKTOP"
+    for e in "${TRIM_EFFECTS[@]}"; do
+        [ -f "$FLAG" ] || return 0
+        r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s "$e")
+        [[ $r == "b true" ]] || continue
+        as_user "$uid" "$gid" busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$e" >/dev/null 2>&1 &&
+            echo "effect $e" >> "$DESKTOP"
+    done
+    [ -f "$FLAG" ] || return 0
+    r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user call org.kde.kded6 /kded org.kde.kded6 unloadModule s freespacenotifier)
+    [[ $r == "b true" ]] && echo "kded freespacenotifier" >> "$DESKTOP"
 }
 
 main() {
@@ -433,7 +530,13 @@ main() {
         hold_wakeup_latency
     fi
 
+    # After the boost, which never waits for these; anything that can block
+    # runs in the background.
     stop_cups
+    freeze_maintenance
+    deprioritize_background
+    ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; reclaim_idle_apps ) &
+    trim_desktop "$1" &
 
     follow_up "$@"
 }
