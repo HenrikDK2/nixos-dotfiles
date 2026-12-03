@@ -879,12 +879,19 @@ TRIM_EFFECTS=(shakecursor fullscreen maximize windowaperture dimscreen startupfe
 # Settings stays off. An effect is recorded before it is unloaded, so a call
 # that times out but still happens is restored too (loading a loaded effect
 # is harmless).
+#
+# Which effects are loaded comes from one read of KWin's loadedEffects
+# property ('as N "a" "b"…'), the same list isEffectLoaded checks, instead of
+# one isEffectLoaded call per effect. KWin has no call that unloads or loads
+# several effects at once, so those stay one call each. No answer (KWin not
+# running or not answering) means nothing is unloaded, as before.
 trim_plasma() {
     local uid=$1 gid=$2 e r
+    [ -f "$FLAG" ] || return 0
+    r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 get-property org.kde.KWin /Effects org.kde.kwin.Effects loadedEffects)
     for e in "${TRIM_EFFECTS[@]}"; do
         [ -f "$FLAG" ] || return 0
-        r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s "$e")
-        [[ $r == "b true" ]] || continue
+        [[ $r == *" \"$e\""* ]] || continue
         echo "effect $e" >> "$DESKTOP"
         as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$e" >/dev/null 2>&1
     done
