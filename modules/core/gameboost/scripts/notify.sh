@@ -49,8 +49,11 @@ send() {
     id=$(as_user "$uid" "$gid" timeout -k 1 3 notify-send --print-id --transient --expire-time=3000 \
         --app-name=GameBoost "${replace[@]}" GameBoost "${msg//\\/\\\\}")
 
+    # Written in place, without a temporary file and mv: only this script
+    # reads it, under the same lock, and the line is a single write (a run
+    # killed before it leaves an empty file, which matches no id).
     if [[ -n $owner && $id =~ ^[0-9]+$ ]]; then
-        printf '%s %s %s\n' "$uid" "$owner" "$id" > "$ID_FILE.tmp" && mv -f "$ID_FILE.tmp" "$ID_FILE"
+        printf '%s %s %s\n' "$uid" "$owner" "$id" > "$ID_FILE"
     fi
     echo "Notification sent: $msg"
 }

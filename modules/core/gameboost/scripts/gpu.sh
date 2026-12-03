@@ -19,13 +19,20 @@
 # PP_SMC_POWER_PROFILE_* in enum order (amdgpu_pp_profile_name).
 PP_NAMES=(BOOTUP_DEFAULT 3D_FULL_SCREEN POWER_SAVING VIDEO VR COMPUTE CUSTOM WINDOW_3D CAPPED UNCAPPED)
 
+# PP_INDEX[NAME]: NAME's enum value, for a lookup per word instead of a scan
+# of PP_NAMES. -g: global even if this file is sourced inside a function.
+declare -gA PP_INDEX=()
+pp_build_index() {
+    local i
+    for i in "${!PP_NAMES[@]}"; do PP_INDEX[${PP_NAMES[i]}]=$i; done
+}
+pp_build_index
+
 # pp_name_index NAME: REPLY = NAME's enum value; false for an unknown name.
 pp_name_index() {
-    local i
-    for i in "${!PP_NAMES[@]}"; do
-        [[ ${PP_NAMES[i]} == "$1" ]] && { REPLY=$i; return 0; }
-    done
-    return 1
+    # An empty subscript is an error for an associative array.
+    [[ -n $1 && -n ${PP_INDEX[$1]+x} ]] || return 1
+    REPLY=${PP_INDEX[$1]}
 }
 
 # pp_profile FILE: parse FILE and set
@@ -35,12 +42,13 @@ pp_name_index() {
 # A pair whose index is not its name's enum value is not trusted: nothing is
 # reported for the whole file.
 pp_profile() {
-    local line='' w name i n pairs stars=0 cur='' bad=0 zero=0 REPLY
-    local -a tok
+    local w name i n pairs stars=0 cur='' bad=0 zero=0 REPLY
+    local -a tok=()
     pp_idx='' pp_cur='' pp_layout=unknown
 
-    while IFS= read -r line || [[ -n ${line-} ]]; do
-        read -ra tok <<< "$line"
+    # Each line straight into its words (a last line without a newline
+    # included), rather than a line and then a here-string per line.
+    while read -ra tok || ((${#tok[@]})); do
         n=${#tok[@]} pairs=0
         for ((i = 0; i + 1 < n; i++)); do
             [[ ${tok[i]} == +([0-9]) ]] || continue

@@ -12,8 +12,9 @@
  * by staying connected and sleeping until a signal; a crash releases it.
  *
  * Best effort: a session without either interface, or no session bus at
- * all, is reported and the service ends cleanly (READY=1 first, so the start
- * job never fails).
+ * all, is reported and the service ends cleanly. READY=1 comes first, before
+ * the bus calls (up to 2 s each): the start job never waits for the desktop,
+ * so it neither fails nor times out on a slow or busy session.
  */
 #include <errno.h>
 #include <signal.h>
@@ -51,6 +52,7 @@ int main(void) {
   sigaddset(&ss, SIGTERM);
   sigaddset(&ss, SIGINT);
   sigprocmask(SIG_BLOCK, &ss, NULL);
+  sd_notify(0, "READY=1\nSTATUS=asking the desktop");
 
   int r = sd_bus_open_user(&bus);
   if (r < 0) {
@@ -67,11 +69,11 @@ int main(void) {
   }
   fflush(stdout);
   if (!held) {
-    sd_notify(0, "READY=1\nSTATUS=nothing to inhibit");
+    sd_notify(0, "STATUS=nothing to inhibit");
     sd_bus_flush_close_unref(bus);
     return 0;
   }
-  sd_notify(0, "READY=1\nSTATUS=inhibiting idle");
+  sd_notify(0, "STATUS=inhibiting idle");
   /* Nothing to read from the bus: the inhibitions live as long as the
    * connection. */
   while (sigwait(&ss, &sig) == EINTR)

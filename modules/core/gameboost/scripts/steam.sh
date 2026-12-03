@@ -17,6 +17,9 @@ home_of() {
 # and \" escapes undone.
 vdf_value() {
     local key value
+    # Most lines are other keys: skip them before the here-string, which
+    # costs a pipe per line. A line without '"KEY"' can't have it as its key.
+    [[ $1 == *"\"$2\""* ]] || return 1
     read -r key value <<< "$1"
     [[ $key == "\"$2\"" && $value == \"*\" ]] || return 1
     value=${value#\"}
@@ -34,6 +37,9 @@ steam_name() {
     [[ $id =~ ^[1-9][0-9]{0,9}$ ]] || return 1
     for root in "$home/.local/share/Steam" "$home/.steam/steam"; do
         [ -d "$root/steamapps" ] || continue
+        # ~/.steam/steam is usually a symlink to the first: its libraries
+        # would only come again, after the same ones.
+        ((${#libs[@]})) && [[ $root -ef ${libs[0]} ]] && continue
         libs+=("$root")
         while IFS= read -r line; do
             vdf_value "$line" path && libs+=("$REPLY")

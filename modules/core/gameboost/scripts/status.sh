@@ -12,14 +12,15 @@ run=${state%/*}
 # shellcheck source=/dev/null
 . "$GPU_SH"
 
-# current FILE: the file's value now; "gone" if it no longer exists.
+# current FILE: REPLY = the file's value now; "?" if it can't be read,
+# "gone" if it no longer exists. In REPLY rather than printed: a $(...) per
+# file would fork.
 current() {
-    if read_value "$1"; then
-        printf '%s' "$REPLY"
-    elif [[ -e $1 ]]; then
-        printf '?'
+    read_value "$1" && return 0
+    if [[ -e $1 ]]; then
+        REPLY='?'
     else
-        printf 'gone'
+        REPLY=gone
     fi
 }
 
@@ -41,7 +42,8 @@ verify() {
         [[ -n $file && -z ${seen[$file]+x} ]] || continue
         seen[$file]=1
         [[ $value == - || ! -e $file ]] && continue
-        now=$(current "$file")
+        current "$file"
+        now=$REPLY
         [[ $now == "$value" ]] && continue
         ((bad++)) || echo "GameBoost: changed since the last restore (restored -> now):"
         printf '  %-48s %s -> %s\n' "${file#/sys/}" "$value" "$now"
@@ -82,7 +84,7 @@ exec 3<&-
 
 echo "GameBoost: game mode"
 if [[ $since =~ ^[0-9]+$ ]]; then
-    echo "  since:    $(date -d "@$since" '+%F %T') ($(((EPOCHSECONDS - since) / 60)) min)"
+    printf '  since:    %(%F %T)T (%d min)\n' "$since" "$(((EPOCHSECONDS - since) / 60))"
 fi
 owner=$(stat -c %u "/proc/$pid" 2>/dev/null) || owner=$UID
 game_name "$owner" "$appid" "$exe" && echo "  game:     $REPLY"
@@ -92,8 +94,13 @@ if [[ $pid =~ ^[0-9]+$ ]]; then
 fi
 [[ $appid =~ ^[1-9][0-9]*$ ]] && echo "  steam:    AppId $appid"
 # The command line is arbitrary process data: no terminal control bytes
-# (ESC, BEL...). UTF-8 game names stay readable.
-cmd=$(LC_ALL=C; printf '%s' "${cmd//[[:cntrl:]]/?}")
+# (ESC, BEL...). Byte-wise (C locale), so UTF-8 game names stay readable.
+printable() {
+    local LC_ALL=C
+    REPLY=${1//[[:cntrl:]]/?}
+}
+printable "$cmd"
+cmd=$REPLY
 [[ -n $cmd ]] && echo "  command:  ${cmd:0:200}"
 
 # gameboost-hold's StatusText says what it holds or why it let go. A release
@@ -178,7 +185,8 @@ while IFS= read -r line; do
         order+=("$key")
         count[$key]=0
         orig[$key]=$value
-        now[$key]=$(current "$file")
+        current "$file"
+        now[$key]=$REPLY
     fi
     count[$key]=$((count[$key] + 1))
 done < "$state"

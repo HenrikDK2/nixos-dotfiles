@@ -20,7 +20,7 @@ let
     dontConfigure = true;
 
     # libsystemd for gameboost-hold, -pmqos and -inhibit (sd-bus, sd_notify);
-    # gameboostd itself links just libc.
+    # gameboostd and gameboost-pageout link just libc.
     buildInputs = [ pkgs.systemd ];
 
     # Dynamically linked on purpose: libc pages are shared with every other
@@ -33,6 +33,7 @@ let
       $CC -O2 -s -Wall src/gameboost-hold.c -o gameboost-hold -lsystemd
       $CC -O2 -s -Wall src/gameboost-pmqos.c -o gameboost-pmqos -lsystemd
       $CC -O2 -s -Wall src/gameboost-inhibit.c -o gameboost-inhibit -lsystemd
+      $CC -O2 -s -Wall src/gameboost-pageout.c -o gameboost-pageout
 
       runHook postBuild
     '';
@@ -61,11 +62,11 @@ let
       install -d "$out/libexec/gameboost"
 
       install -m755 gameboostd gameboost-hold gameboost-pmqos gameboost-inhibit \
+        gameboost-pageout \
         scripts/start.sh scripts/adapt.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
-      # Sourced by the hook scripts, or run through python3: not executables.
+      # Sourced by the hook scripts: not executables.
       install -m644 scripts/session.sh scripts/gpu.sh scripts/restore.sh scripts/steam.sh \
-        scripts/pageout.py \
         "$out/libexec/gameboost/"
 
       runHook postInstall
@@ -316,7 +317,6 @@ in
       systemd     # loginctl
       util-linux  # renice, ionice, setpriv
       libnotify   # notify-send
-      python3     # pageout.py (process_madvise through ctypes)
     ];
 
     # Tells start.sh whether gameboost-pmqos exists. exit.sh reads no

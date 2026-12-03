@@ -59,16 +59,34 @@ prefix_key() {
 }
 
 cleanup_lingering() {
-    local d pid comm uid line pfx home ppid pcomm head rest kill=()
-    local -A busy=() infra=()
+    local d pid comm k uid line pfx home ppid pcomm head rest kill=() procs=()
+    local -A busy=() infra=() wineprefix=()
 
     sleep 3   # the normal teardown first
-    for d in /proc/[0-9]*; do
+    # The processes to look at, listed once: the grep below and the loop read
+    # the same ones, and one that starts later is not looked at, as with a
+    # single walk.
+    procs=(/proc/[0-9]*)
+    # Every process's WINEPREFIX ("/proc/PID" -> prefix) from one grep over
+    # all environments, which stops at a file's first match: a loop in bash
+    # over each process's variables costs hundreds of ms on a desktop. -a:
+    # never a "Binary file matches" line instead of the variable. Unlike
+    # "read -d ''", grep -z also takes a last variable without its NUL; only
+    # a process that rewrote its own environment has one.
+    while IFS= read -r -d '' line; do
+        d=${line%%:*}
+        wineprefix[${d%/environ}]=${line#*:WINEPREFIX=}
+    done < <(LC_ALL=C grep -a -z -m1 -H '^WINEPREFIX=.' "${procs[@]/%//environ}" 2>/dev/null)
+    for d in "${procs[@]}"; do
         pid=${d#/proc/}
         IFS= read -r comm < "$d/comm" || continue
         if [[ $comm == gamescopereaper ]]; then
             # Only when its gamescope is gone, and only a user's.
-            read -r _ uid _ < <(grep -m1 '^Uid:' "$d/status") || continue
+            k='' uid=''
+            while read -r k uid _; do
+                [[ $k == Uid: ]] && break
+            done < "$d/status"
+            [[ $k == Uid: ]] || continue
             ((uid >= 1000)) || continue
             read -r line < "$d/stat" || continue
             head=${line%") "*} rest=${line#"$head") }
@@ -77,16 +95,27 @@ cleanup_lingering() {
             [[ $pcomm == gamescope* ]] || kill+=("$pid")
             continue
         fi
-        pfx='' home=''
-        while IFS= read -r -d '' line; do
-            case $line in
-                WINEPREFIX=?*) pfx=${line#WINEPREFIX=}; break ;;
-                HOME=?*) home=${line#HOME=} ;;
-            esac
-        done < "$d/environ"
-        if [[ -z $pfx ]]; then
-            [[ -n $home && ($comm == *.exe || $WINE_INFRA == *" $comm "*) ]] || continue
-            pfx=$home/.wine
+        if [[ $comm == *.exe || $WINE_INFRA == *" $comm "* ]]; then
+            # A Wine process (a few per prefix) is looked up in its own
+            # environment, not in the grep's copy from a moment ago: these
+            # are the processes that may be ended, and one that has execed or
+            # taken a reused PID since is still filed under its own prefix.
+            # Without WINEPREFIX, $HOME/.wine.
+            pfx='' home=''
+            while IFS= read -r -d '' line; do
+                case $line in
+                    WINEPREFIX=?*) pfx=${line#WINEPREFIX=}; break ;;
+                    HOME=?*) home=${line#HOME=} ;;
+                esac
+            done < "$d/environ"
+            if [[ -z $pfx ]]; then
+                [[ -n $home ]] || continue
+                pfx=$home/.wine
+            fi
+        else
+            # Any other process only keeps its prefix busy.
+            pfx=${wineprefix[$d]-}
+            [[ -n $pfx ]] || continue
         fi
         prefix_key "$pfx"
         if [[ $WINE_INFRA == *" $comm "* ]]; then

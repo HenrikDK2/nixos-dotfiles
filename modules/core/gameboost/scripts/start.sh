@@ -134,6 +134,36 @@ load_units() {
     done < "$UNITS"
 }
 
+# Unit states from fetch_active, each for one unit_active check.
+declare -A ACTIVE=()
+
+# fetch_active UNIT...: the states of UNIT... in one systemctl call, for the
+# unit_active checks apply_system makes right after: one exec instead of one
+# per unit. A state that didn't come back is asked again on its own then.
+# Only for checks with no blocking work in between, so that each state is as
+# current as a live query would be.
+fetch_active() {
+    local out u
+    { out=$(systemctl is-active "$@"); } 2>/dev/null
+    for u; do
+        [[ -n ${out%%$'\n'*} ]] && ACTIVE[$u]=${out%%$'\n'*}
+        if [[ $out == *$'\n'* ]]; then out=${out#*$'\n'}; else out=''; fi
+    done
+}
+
+# unit_active UNIT: as systemctl is-active --quiet UNIT (active, reloading
+# or refreshing), from a state fetch_active left for it, which is used once
+# so that a later check asks systemd again.
+unit_active() {
+    local state=${ACTIVE[$1]-}
+    if [[ -n $state ]]; then
+        unset 'ACTIVE[$1]'
+        [[ $state == active || $state == reloading || $state == refreshing ]]
+        return
+    fi
+    systemctl is-active --quiet "$1"
+}
+
 # ppd_drives_cpu: power-profiles-daemon is running and drives the CPU itself
 # (amd-pstate in active mode, or intel_pstate). Its "performance" profile then
 # sets the governor, EPP and boost, so GameBoost holds that profile instead of
@@ -195,7 +225,7 @@ set_cpu_performance() {
 # ends when the unit stops or the helper dies.
 hold_wakeup_latency() {
     [[ ${GAMEBOOST_PMQOS-} == 1 ]] || return 0
-    systemctl is-active --quiet gameboost-pmqos.service 2>/dev/null && return 0
+    unit_active gameboost-pmqos.service 2>/dev/null && return 0
     # In the background: the helper's start can take up to its 5 s timeout.
     {
         systemctl start gameboost-pmqos.service 2>/dev/null ||
@@ -214,7 +244,7 @@ try_write() {
 # profile to it rather than have both write it.
 lact_switches_profiles() {
     local line
-    systemctl is-active --quiet lactd.service 2>/dev/null || return 1
+    unit_active lactd.service 2>/dev/null || return 1
     while IFS= read -r line; do
         [[ $line == auto_switch_profiles:*true* ]] && return 0
     done 2>/dev/null < /etc/lact/config.yaml
@@ -310,22 +340,26 @@ disable_pcie_power_management() {
 # the whole file is read and the fields are parsed after the last ') '.
 # This loop covers every process, several times per game: it uses expansions
 # that are linear in the line length and no here-strings (which bash reads one
-# byte per syscall), and redirects stderr once.
+# byte per syscall), and redirects stderr once. The glob stops at the PID
+# directories: with /stat appended, bash would stat every PID's file twice
+# before the read that opens it anyway (a vanished PID fails that read).
 tree_pids() {
-    local stat line head rest pid ppid i
+    local pid line head rest ppid i
     local -A kids=()
     TREE=()
 
-    for stat in /proc/[0-9]*/stat; do
+    for pid in /proc/[0-9]*; do
         # read returns 1 at EOF (no NUL in the file); line is still filled.
-        read -r -d '' line < "$stat"
+        read -r -d '' line < "$pid/stat"
         head=${line%") "*}       # up to the last ') '
-        rest=${line#"$head") }   # after it; the whole line if none
+        # After it, by offset: cheaper than removing "$head) " as a prefix
+        # pattern. A line without ') ' (empty: gone while reading) leaves
+        # nothing, as the kernel always writes one.
+        rest=${line:${#head}+2}
         ppid=${rest#* }          # "STATE PPID ..."
         ppid=${ppid%% *}
         [[ $ppid == +([0-9]) ]] || continue   # gone while reading (a glob: =~ compiles its regex every time)
-        pid=${stat#/proc/}
-        kids[$ppid]+=" ${pid%/stat}"
+        kids[$ppid]+=" ${pid#/proc/}"
     done 2>/dev/null
 
     for pid; do [ -d "/proc/$pid" ] && TREE+=("$pid"); done
@@ -472,6 +506,16 @@ set_process_priority() {
 # raises the weight of the cgroup the game is in, as before.
 declare -A SCOPED=()   # PIDs moved (or being moved) into the scope
 
+# owner_of PID: REPLY = "UID GID", the owner of /proc/PID as stat reports it
+# (root for a process that is not dumpable, unlike /proc/PID/status). Not
+# cached: the owner changes while the task is not dumpable (an exec through
+# a setuid or file-capability wrapper), so game_scope, inhibit_idle and
+# trim_desktop each ask at their own time, seconds apart.
+owner_of() {
+    # stderr outside $(): bash then runs stat without a second fork.
+    { REPLY=$(stat -c '%u %g' "/proc/$1"); } 2>/dev/null
+}
+
 # scope_call UID GID METHOD SIGNATURE ARG...: call the user manager.
 scope_call() {
     local uid=$1 gid=$2
@@ -488,7 +532,8 @@ game_scope() {
     local root=$1 uid gid su unit='' pid name cg i
     local -a pids=()
     shift
-    read -r uid gid < <(stat -c '%u %g' "/proc/$root" 2>/dev/null) || return 1
+    owner_of "$root" || return 1
+    uid=${REPLY% *} gid=${REPLY#* }
     ((uid >= 1000)) || return 1
     [ -f "$SCOPE" ] && read -r su _ unit < "$SCOPE" && [[ $su == "$uid" ]] || unit=''
     for pid; do
@@ -578,7 +623,7 @@ starttime_of() {
 }
 
 boost_render_thread() {
-    local pid t tid name line head rest policy run state d best='' best_name='' best_d=0 pref='' pref_name='' pref_d=0
+    local pid t tid name line head rest policy run state d best='' best_name='' best_d=0 pref='' pref_name='' pref_d=0 engine
     local old='' old_start='' old_slack='' old_d=-1 slack
     local -a f
     local -A t0=()
@@ -609,7 +654,12 @@ boost_render_thread() {
         read -r name < "$t/comm" || continue
         case $name in
             wineserver | dxvk-shader* | dxvk-submit | dxvk-queue | dxvk-frame | vkd3d* | *Worker* | *worker* | TaskGraph* | *Pool*) continue ;;
+            RenderThread* | RHIThread | UnityGfxDevice*) engine=1 ;;
+            *) engine=0 ;;
         esac
+        # Only a thread busier than the pick so far can change it: the
+        # policy check (a stat read and split) is skipped for the rest.
+        ((d > best_d || (engine && d > pref_d))) || continue
         # Policy is field 41 of stat; comm may contain spaces, so count
         # from the last ')' (field 3 onward). Split with set -f (no
         # globbing); bash would read a here-string one byte per syscall.
@@ -623,10 +673,7 @@ boost_render_thread() {
         policy=${f[38]}
         [[ $policy == 0 ]] || continue
 
-        case $name in
-            RenderThread* | RHIThread | UnityGfxDevice*)
-                ((d > pref_d)) && { pref=$t pref_name=$name pref_d=$d; } ;;
-        esac
+        ((engine && d > pref_d)) && { pref=$t pref_name=$name pref_d=$d; }
         ((d > best_d)) && { best=$t best_name=$name best_d=$d; }
     done 2>/dev/null
     [ -n "$pref" ] && { best=$pref best_name=$pref_name best_d=$pref_d; }
@@ -737,11 +784,19 @@ x3d_frequency_cpus() {
 # played with a controller only: SDL games inhibit idle on their own, Wine
 # and many others don't. gameboost-inhibit@UID holds the desktop's idle
 # inhibitions as the game's user until exit.sh stops it.
+#
+# inhibit_idle PID UNIT...: start gameboost-inhibit@UID for PID's user (uid
+# >= 1000) in the same systemctl call as UNIT... (main's game target), which
+# starts each unit in turn even when one fails: one exec for all of them.
 inhibit_idle() {
-    local uid
-    uid=$(stat -c %u "/proc/$1" 2>/dev/null) || return 0
-    ((uid >= 1000)) || return 0
-    systemctl start --no-block "gameboost-inhibit@$uid.service" 2>/dev/null
+    local pid=$1 uid
+    shift
+    if owner_of "$pid"; then
+        uid=${REPLY% *}
+        ((uid >= 1000)) && set -- "$@" "gameboost-inhibit@$uid.service"
+    fi
+    (($#)) || return 0
+    systemctl start --no-block "$@" 2>/dev/null
 }
 
 # Background work (maintenance, nix builds) stays off the V-Cache CCD the
@@ -795,13 +850,13 @@ reclaim_idle_apps() {
 # the first overlay open afterwards is a little slower. It runs at SCHED_IDLE
 # and can be starved for a while, so game mode is checked again right before.
 pageout_steam_helper() {
-    local c name pid cg line pids=()
+    local p name cg line pids=()
     [ -f "$FLAG" ] || return 0
-    for c in /proc/[0-9]*/comm; do
-        IFS= read -r name < "$c" || continue
+    # The PID directories only, as in tree_pids.
+    for p in /proc/[0-9]*; do
+        IFS= read -r name < "$p/comm" || continue
         [[ $name == steamwebhelper ]] || continue
-        pid=${c#/proc/}
-        pids+=("${pid%/comm}")
+        pids+=("${p#/proc/}")
     done 2>/dev/null
     ((${#pids[@]})) || return 0
     cg=
@@ -810,7 +865,7 @@ pageout_steam_helper() {
     done 2>/dev/null < "/proc/${pids[0]}/cgroup"
     [ -n "$cg" ] && is_game_cg "$cg" || return 0
     [ -f "$FLAG" ] || return 0
-    python3 -I "${BASH_SOURCE[0]%/*}/pageout.py" "${pids[@]}" >/dev/null 2>&1
+    "${BASH_SOURCE[0]%/*}/gameboost-pageout" "${pids[@]}" >/dev/null 2>&1
 }
 
 # KWin effects that cost during a game: shakecursor checks every pointer
@@ -859,13 +914,12 @@ is_cosmic_comp() {
 # so exit.sh can put it back. One already at or above COMPOSITOR_NICE is left
 # alone; no cosmic-comp (another session type) is a no-op.
 trim_cosmic() {
-    local c name pid owner line head rest t tids
+    local p name pid owner line head rest t tids
     local -a f
-    for c in /proc/[0-9]*/comm; do
-        IFS= read -r name < "$c" || continue
+    for p in /proc/[0-9]*; do   # the PID directories only, as in tree_pids
+        IFS= read -r name < "$p/comm" || continue
         is_cosmic_comp "$name" || continue
-        pid=${c#/proc/}
-        pid=${pid%/comm}
+        pid=${p#/proc/}
         # The greeter runs its own cosmic-comp as cosmic-greeter.
         owner=$(stat -c %u "/proc/$pid") || continue
         ((owner == $1)) || continue
@@ -905,7 +959,8 @@ trim_desktop() {
     flock 8
     [ -f "$FLAG" ] || return 0
     [ -f "$DESKTOP" ] && return 0
-    read -r uid gid < <(stat -c '%u %g' "/proc/$1" 2>/dev/null) || return 0
+    owner_of "$1" || return 0
+    uid=${REPLY% *} gid=${REPLY#* }
     ((uid >= 1000)) || return 0
     printf '%s %s\n' "$uid" "$gid" > "$DESKTOP"
     case $GAMEBOOST_DESKTOP in
@@ -917,7 +972,9 @@ trim_desktop() {
 # The system-wide part, done again after a resume or an AC change (adapt.sh):
 # each write is idempotent, and set_saved keeps the first original.
 apply_system() {
-    if ! is_laptop; then
+    local laptop=0
+    is_laptop && laptop=1   # one scan of the power supplies for both checks
+    if ((!laptop)); then
         disable_sata_power_management
         disable_nvme_power_management
         disable_pcie_power_management
@@ -926,8 +983,13 @@ apply_system() {
     # Laptops on battery keep their power profile: only the priority boost
     # applies. Checked at game start, after a resume, and when AC is plugged
     # in during the game (adapt.sh ac undoes this part when it is pulled).
-    if ! is_laptop || on_ac; then
+    if ((!laptop)) || on_ac; then
         set_cpu_performance
+        # The services lact_switches_profiles and hold_wakeup_latency check,
+        # in one call. Not before set_cpu_performance: its hold start can
+        # take up to 5 s, in which lactd or gameboost-pmqos may change state.
+        # Without the latency limit, lactd alone is asked live.
+        [[ ${GAMEBOOST_PMQOS-} == 1 ]] && fetch_active lactd.service gameboost-pmqos.service
         set_gpu_performance
         hold_wakeup_latency
     fi
@@ -946,8 +1008,10 @@ write_session() {
             case $r in cpu) cpu=$line ;; memory) mem=$line ;; io) io=$line ;; esac
         done 2>/dev/null < "/proc/pressure/$r"
     done
+    # Each key is listed once: stop at the second, less than halfway down.
     while read -r k line; do
-        case $k in pswpin) sin=$line ;; pswpout) sout=$line ;; esac
+        case $k in pswpin) sin=$line ;; pswpout) sout=$line ;; *) continue ;; esac
+        [[ -n $sin && -n $sout ]] && break
     done < /proc/vmstat
     printf 'up=%s cpu=%s memory=%s io=%s pswpin=%s pswpout=%s\n' \
         "$up" "$cpu" "$mem" "$io" "$sin" "$sout" > "$SESSION"
@@ -972,13 +1036,13 @@ main() {
     apply_system
 
     # After the boost, which never waits for these; anything that can block
-    # runs in the background.
-    systemctl start --no-block gameboost-game.target 2>/dev/null
+    # runs in the background. The game target and the idle inhibitor are
+    # started together (inhibit_idle).
+    inhibit_idle "$1" gameboost-game.target
     freeze_maintenance
     deprioritize_background
     demote_nix_daemon
     confine_background
-    inhibit_idle "$1"
     ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; reclaim_idle_apps ) &
     trim_desktop "$1" &
     summary

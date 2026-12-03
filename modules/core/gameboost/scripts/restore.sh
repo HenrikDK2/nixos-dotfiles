@@ -85,6 +85,10 @@ restore_units() {
             # would override a later change of the unit's configuration until
             # reboot. The value stays applied without it, and a change of the
             # configuration comes with the daemon-reload that drops it.
+            # Right away rather than all at once after the loop: a later
+            # set-property can hang (a user manager in the middle of a
+            # logout) until gameboostd kills exit.sh, and a drop-in left
+            # behind would stay until reboot.
             if [[ $m == system ]]; then
                 dir=/run/systemd/system.control
             else

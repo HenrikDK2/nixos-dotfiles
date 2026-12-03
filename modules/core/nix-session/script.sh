@@ -43,8 +43,11 @@ normalize_ref() {
   printf '%s%s\n' "$base" "$frag"
 }
 
+# The first 12 hex digits of the ref's SHA-1 (sliced by the shell, not cut).
 key_of() {
-  printf '%s' "$1" | sha1sum | cut -c1-12
+  local sum
+  sum="$(printf '%s' "$1" | sha1sum)" || return
+  printf '%s\n' "${sum:0:12}"
 }
 
 # Remove the links in $bin that point into this entry.
@@ -68,7 +71,7 @@ linked_bins() {
     [[ -L "$link" ]] || continue
     target="$(readlink -- "$link")"
     if [[ "$target" == "$entry/"* ]]; then
-      names+=("$(basename -- "$link")")
+      names+=("${link##*/}")
     fi
   done
   printf '%s\n' "${names[*]-}"
@@ -116,7 +119,7 @@ cmd_add() {
   if [[ -d "$entry/result/bin" ]]; then
     for exe in "$entry/result/bin"/*; do
       [[ -e "$exe" ]] || continue
-      name="$(basename -- "$exe")"
+      name="${exe##*/}"
       if [[ -L "$bin/$name" ]]; then
         old="$(readlink -- "$bin/$name")"
         old="$(cat -- "${old%/result/bin/*}/ref" 2>/dev/null || echo "$old")"
@@ -146,7 +149,8 @@ cmd_list() {
   for entry in "$apps"/*/; do
     [[ -d "$entry" ]] || continue
     found=1
-    key="$(basename -- "$entry")"
+    key="${entry%/}"
+    key="${key##*/}"
     echo "$key  $(cat -- "$entry/ref" 2>/dev/null || echo '?')"
     echo "    $(readlink -- "$entry/result" 2>/dev/null || echo '(no build)')"
     echo "    bin: $(linked_bins "$key")"

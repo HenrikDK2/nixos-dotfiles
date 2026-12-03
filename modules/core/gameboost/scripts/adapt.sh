@@ -20,9 +20,6 @@
 
 # shellcheck source=start.sh
 . "${BASH_SOURCE[0]%/*}/start.sh"
-# restore_state, for "ac".
-# shellcheck source=restore.sh
-. "${BASH_SOURCE[0]%/*}/restore.sh"
 
 # The CPU and GPU part of apply_system, which follows AC: storage is left
 # alone on laptops, and the per-process boost doesn't depend on power.
@@ -37,6 +34,10 @@ adapt_ac() {
     else
         echo "gameboost: on battery: power settings back to normal"
         systemctl stop --no-block gameboost-hold.service gameboost-pmqos.service 2>/dev/null
+        # restore_state, loaded only here (once): the other verbs don't
+        # need it.
+        # shellcheck source=restore.sh
+        declare -F restore_state >/dev/null || . "${BASH_SOURCE[0]%/*}/restore.sh"
         restore_state "$POWER_FILES"
         echo "gameboost: restored $RESTORED, left $LEFT, failed $FAILED"
     fi
@@ -80,10 +81,11 @@ main() {
                 for p in "${cgpids[@]}"; do boost_cgroup "$p"; done ;;
             demote) mark_game_cgroups "$@"; deprioritize_background ;;
             reclaim)
+                # Left at SCHED_IDLE afterwards: the reclaim runs last (see
+                # above), and the summary needs no normal priority.
                 mark_game_cgroups "$@"
                 chrt -i -p 0 "$BASHPID" >/dev/null 2>&1
-                reclaim_idle_apps || status=3
-                chrt -o -p 0 "$BASHPID" >/dev/null 2>&1 ;;
+                reclaim_idle_apps || status=3 ;;
             resume) apply_system ;;
             ac) adapt_ac ;;
             *) echo "<4>gameboost: adapt.sh: unknown verb $v" >&2 ;;

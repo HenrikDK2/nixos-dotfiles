@@ -8,33 +8,46 @@
 #   LINK        the stable path the slideshow points at
 #   SCALE       a fixed scale for every monitor, or empty for automatic
 #   STATE       where the XWayland scale is saved for Home Manager switches
+#
+# It runs on the login path, so it sticks to shell builtins where they do the
+# same job: each external tool is a fork and exec before plasmashell starts.
 
 shopt -s nullglob
 
-# Connected monitors: "<KWin output name> <width> <height>" per line. The
-# first line of a connector's modes file is its native mode. KWin names the
-# output after the connector without the cardN- prefix (card1-DP-1 is DP-1).
+# Connected monitors, in the arrays names (KWin output name), widths and
+# heights. The first line of a connector's modes file is its native mode.
+# KWin names the output after the connector without the cardN- prefix
+# (card1-DP-1 is DP-1). Filled in this shell rather than printed for a
+# $(...), and read with builtins (bash 5.3 reads $(< file) without forking),
+# so the scan runs no program.
+names=() widths=() heights=()
 monitors() {
   local status dir mode name
   for status in /sys/class/drm/card*-*/status; do
     [ "$(< "$status")" = connected ] || continue
     dir=${status%/status}
-    mode=$(head -n 1 "$dir/modes" 2> /dev/null) || continue
+    # The first line, or a last line without a newline; an unreadable file
+    # is skipped, an empty one fails the match below.
+    mode=
+    { IFS= read -r mode || [ -n "$mode" ]; } 2> /dev/null < "$dir/modes" || continue
     [[ $mode =~ ^([0-9]+)x([0-9]+) ]] || continue
     name=${dir##*/}
-    echo "${name#card*-} ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+    names+=("${name#card*-}")
+    widths+=("${BASH_REMATCH[1]}")
+    heights+=("${BASH_REMATCH[2]}")
   done
 }
 
-# Use SCALE if set. Otherwise, scale up from 1.05 at 5120x1440
-# by pixel count, with 1.0 for anything below that threshold.
-scale_for() {
-  awk -v w="$1" -v h="$2" -v fixed="${SCALE:-}" 'BEGIN {
-    if (fixed != "") { printf "%g\n", fixed; exit }
+# Prints one scale per "<width> <height>" line on stdin, so a single awk
+# serves every monitor. Use SCALE if set. Otherwise, scale up from 1.05 at
+# 5120x1440 by pixel count, with 1.0 for anything below that threshold.
+scales_for() {
+  awk -v fixed="${SCALE:-}" '{
+    if (fixed != "") { printf "%g\n", fixed; next }
 
-    pixels = w * h
+    pixels = $1 * $2
     threshold = 5120 * 1440
-    if (pixels < threshold) { print "1.0"; exit }
+    if (pixels < threshold) { print "1.0"; next }
 
     s = 1.05 + 0.15 * (pixels - threshold) / (2560 * 1440)
     printf "%g\n", int(s * 20 + 0.5) / 20
@@ -43,15 +56,20 @@ scale_for() {
 
 # kscreen-doctor talks to KWin over Wayland. The unit is ordered after KWin,
 # but WAYLAND_DISPLAY may reach the user manager's environment a moment later.
+# The shell picks WAYLAND_DISPLAY out of show-environment itself (no sed).
+# The answer that shows KWin is up is kept in kscreen_json for fit_scale, so
+# kscreen-doctor (a Qt program) starts once less.
+kscreen_json=
 wait_for_kwin() {
-  local _
-  for _ in $(seq 50); do
+  local i env re=$'(^|\n)WAYLAND_DISPLAY=([^\n]*)'
+  for ((i = 0; i < 50; i++)); do
     if [ -z "${WAYLAND_DISPLAY:-}" ]; then
-      WAYLAND_DISPLAY=$(systemctl --user show-environment |
-        sed -n 's/^WAYLAND_DISPLAY=//p') || true
+      env=$(systemctl --user show-environment) || true
+      WAYLAND_DISPLAY=
+      [[ $env =~ $re ]] && WAYLAND_DISPLAY=${BASH_REMATCH[2]}
       [ -n "$WAYLAND_DISPLAY" ] && export WAYLAND_DISPLAY
     fi
-    kscreen-doctor -j > /dev/null 2>&1 && return 0
+    kscreen_json=$(kscreen-doctor -j 2> /dev/null) && return 0
     sleep 0.2
   done
   return 1
@@ -59,30 +77,34 @@ wait_for_kwin() {
 
 # KWin keeps a scale it was given (kwinoutputconfig.json), so it is only
 # changed when it differs: a login with the same monitors changes nothing.
+# Every monitor is decided from the JSON wait_for_kwin kept, read before any
+# change. The lookup and the comparison stay one jq and one awk per monitor:
+# a single run for all of them would have to pass the values through a
+# tab/newline-separated table, which a scale printed over several lines (a
+# non-number) or an output name with a tab would garble.
 fit_scale() {
-  local current name w h s now
-  current=$(kscreen-doctor -j) || return 0
-  while read -r name w h; do
-    s=$(scale_for "$w" "$h")
-    now=$(jq -r --arg n "$name" \
-      '.outputs[] | select(.name == $n) | .scale' <<< "$current")
+  local i now
+  for i in "${!names[@]}"; do
+    now=$(jq -r --arg n "${names[i]}" \
+      '.outputs[] | select(.name == $n) | .scale' <<< "$kscreen_json")
     [ -n "$now" ] || continue
-    if awk -v a="$now" -v b="$s" 'BEGIN { exit !(a - b > 0.001 || b - a > 0.001) }'; then
-      echo "$name: scale $now -> $s"
-      kscreen-doctor "output.$name.scale.$s" || true
+    if awk -v a="$now" -v b="${scales[i]}" 'BEGIN { exit !(a - b > 0.001 || b - a > 0.001) }'; then
+      echo "${names[i]}: scale $now -> ${scales[i]}"
+      kscreen-doctor "output.${names[i]}.scale.${scales[i]}" || true
     fi
-  done <<< "$1"
+  done
 }
 
 # Crops every wallpaper to WxH once per resolution (the first login at a new
 # one does the work), then repoints LINK in one rename so plasmashell never
 # sees it missing.
 fit_wallpapers() {
-  local size=$1 hash dir tmp img out
+  local size=$1 hash dir tmp img out entry stale=()
   hash=${WALLPAPERS##*/}
   hash=${hash:0:8}
   dir="$CACHE/$size-$hash"
-  mkdir -p "$CACHE" "$(dirname "$LINK")"
+  # mkdir -p only when a folder is missing: after the first login both exist.
+  [[ -d $CACHE && -d ${LINK%/*} ]] || mkdir -p "$CACHE" "${LINK%/*}"
 
   if [ ! -d "$dir" ]; then
     tmp=$(mktemp -d "$CACHE/.tmp.XXXXXX")
@@ -105,8 +127,19 @@ fit_wallpapers() {
     mv -T "$tmp" "$dir"
   fi
 
-  # Crops of earlier wallpaper sets are never used again.
-  find "$CACHE" -mindepth 1 -maxdepth 1 ! -name "*-$hash" -exec rm -rf {} +
+  # Crops of earlier wallpaper sets are never used again, and neither is a
+  # .tmp.* folder an interrupted run left (dotglob: hidden entries count too).
+  # rm only runs when there is something to delete. A symlinked CACHE is
+  # left alone, as the find this replaces never descended into a symlink
+  # given as its starting point.
+  if [ ! -L "$CACHE" ]; then
+    shopt -s dotglob
+    for entry in "$CACHE"/*; do
+      [[ ${entry##*/} == *-"$hash" ]] || stale+=("$entry")
+    done
+    shopt -u dotglob
+  fi
+  [ "${#stale[@]}" -eq 0 ] || rm -rf -- "${stale[@]}"
 
   link "$dir"
 }
@@ -116,30 +149,47 @@ link() {
   mv -T "$LINK.new" "$LINK"
 }
 
-found=$(monitors)
-if [ -z "$found" ]; then
+monitors
+if [ "${#names[@]}" -eq 0 ]; then
   echo "No connected monitor could be read; using the original wallpapers."
   link "$WALLPAPERS"
   exit 0
 fi
 
+# Every monitor's scale, in the order of names.
+sizes=
+for i in "${!names[@]}"; do
+  sizes+="${widths[i]} ${heights[i]}"$'\n'
+done
+scale_out=$(scales_for <<< "${sizes%$'\n'}")
+mapfile -t scales <<< "$scale_out"
+
 # The largest monitor by pixel count sets the wallpaper size and the scale
-# XWayland apps get.
-read -r _ w h < <(awk '{ print $2 * $3, $2, $3 }' <<< "$found" |
-  sort -n | tail -n 1)
+# XWayland apps get. A tie goes to the line `sort -n | tail -n 1` would pick
+# from "<pixels> <width> <height>": the one that collates last.
+best=
+for i in "${!names[@]}"; do
+  pixels=$((10#${widths[i]} * 10#${heights[i]}))
+  line="$pixels ${widths[i]} ${heights[i]}"
+  if [ -z "$best" ] || ((pixels > best_pixels)) ||
+    { ((pixels == best_pixels)) && [[ $line > $best_line ]]; }; then
+    best=$i best_pixels=$pixels best_line=$line
+  fi
+done
+w=${widths[best]} h=${heights[best]}
 
 fit_wallpapers "${w}x${h}"
 
 # For XWayland apps, which can't scale per monitor. plasma-manager clears
 # kdeglobals at every switch (overrideConfig), so the value is also saved for
 # display-fit.nix's activation step to write back after it.
-xscale=$(scale_for "$w" "$h")
+xscale=${scales[best]}
 kwriteconfig6 --file kdeglobals --group KScreen --key ScaleFactor "$xscale"
-mkdir -p "$(dirname "$STATE")"
+[ -d "${STATE%/*}" ] || mkdir -p "${STATE%/*}"
 echo "$xscale" > "$STATE"
 
 if wait_for_kwin; then
-  fit_scale "$found"
+  fit_scale
 else
   echo "KWin did not answer; scale left as it is."
 fi
