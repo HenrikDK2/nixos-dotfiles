@@ -8,6 +8,15 @@
   boot.kernelModules = [ "ntsync" ];
   boot.loader.systemd-boot.memtest86.enable = true;
 
+  # 5 s by default; hold a key during boot to get the menu.
+  boot.loader.timeout = 1;
+
+  # probe-bcache runs for every block device, in the initrd and after.
+  boot.bcache.enable = false;
+
+  # Emitted as loglevel=3 after kernelParams, so it wins over quiet's level.
+  boot.consoleLogLevel = 3;
+
   # Disable kernel watchdogs
   boot.kernelParams = [
     "debugfs=off"                   # Disable mounting of debugfs (kernel debugging filesystem) for security/hardening
@@ -22,6 +31,13 @@
     "nmi_watchdog=0"                # Disable the NMI watchdog (hardware-based kernel lockup detector)
     "module_blacklist=iTCO_wdt"     # Prevent loading Intel TCO watchdog driver module
 
+    # Boot and per-event overhead
+    "quiet"                         # systemd prints only failures instead of ~150 synchronous status lines drawn by fbcon; journalctl -b keeps all. Remove once in the boot menu's editor (e) to debug a boot
+    "kfence.sample_interval=0"      # No KFENCE pool or sampling timer; a no-op if the kernel lacks CONFIG_KFENCE
+    "audit=0"                       # Nothing uses audit; this makes it definitive
+    "cgroup_disable=pressure"       # No per-cgroup PSI updates on every context switch; /proc/pressure stays. systemd-oomd is off, and systemd's MemoryPressureWatch falls back to the global file
+    "cgroup.memory=nokmem,nosocket" # Don't charge slab objects and socket buffers to cgroups; background.slice's MemoryHigh then counts page cache and anonymous memory, not dentries/inodes
+
     # Gaming latency optimizations
     "preempt=full"                  # Request full kernel preemption; may improve scheduling responsiveness, with possible throughput overhead
     # threadirqs: latency.threadIrqs in latency.nix
@@ -34,10 +50,11 @@
     "amdgpu.audio=0"                # Disable AMD GPU HDMI/DisplayPort audio support
   ];
 
-  # Blacklist common Intel hardware watchdog drivers
+  # Blacklist common Intel and AMD hardware watchdog drivers
   boot.blacklistedKernelModules = [
     "iTCO_wdt"
     "iTCO_vendor_support"
+    "sp5100_tco"                    # AMD chipset watchdog
   ];
 
   # Disable systemd watchdog handling
@@ -48,7 +65,16 @@
     RebootWatchdogSec = "0";
     KExecWatchdogSec = "0";
     WatchdogDevice = "";
+
+    # nixpkgs turns it on (mkDefault): two BPF programs per unit, run on every
+    # packet at each cgroup level. Nothing here reads the counters.
+    DefaultIPAccounting = false;
   };
+
+  # Empty here: no powerManagement boot/power-up commands, no lingering users,
+  # so both would only start a shell at every boot.
+  systemd.services.post-boot.enable = false;
+  systemd.services.linger-users.enable = false;
 
   # Desktop CPU performance governor
   # Keeps the CPU governor in performance mode to reduce frequency ramp-up delays.

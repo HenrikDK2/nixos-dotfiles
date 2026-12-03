@@ -90,12 +90,14 @@ in
 
     threadIrqs = lib.mkOption {
       type = lib.types.bool;
-      default = true;
+      default = cfg.xhciIrqPriority.enable;
+      defaultText = lib.literalExpression "config.latency.xhciIrqPriority.enable";
       description = ''
         Run interrupt handlers as kernel threads (the threadirqs kernel
-        parameter). Every interrupt then costs a thread wake-up; what it buys
-        is that the threads' priorities can be set (xhciIrqPriority). Takes
-        effect at the next boot.
+        parameter). Every interrupt then costs a thread wake-up and two
+        context switches; what it buys is that the threads' priorities can be
+        set (xhciIrqPriority), so it is on only when that is. Takes effect at
+        the next boot.
       '';
     };
 
@@ -103,9 +105,11 @@ in
       enable = lib.mkEnableOption ''
         a higher real-time priority for the USB (xHCI) interrupt threads, so
         mouse and keyboard interrupts run before the other interrupt threads
-        (all SCHED_FIFO 50 with threadirqs). Needs threadIrqs. Applies on
-        switch; turning it off puts the threads back at 50. Expected effect:
-        microseconds, and only under heavy interrupt load'';
+        (all SCHED_FIFO 50 with threadirqs). Needs threadIrqs, which follows
+        this option, so the first time it is turned on the threads only exist
+        after a reboot. After that it applies on switch; turning it off puts
+        the threads back at 50 (and drops threadirqs at the next boot).
+        Expected effect: microseconds, and only under heavy interrupt load'';
 
       priority = lib.mkOption {
         type = lib.types.ints.between 1 99;
