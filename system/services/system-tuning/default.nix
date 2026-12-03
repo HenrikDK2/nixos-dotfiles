@@ -58,7 +58,10 @@
     "net.ipv4.tcp_timestamps" = 0;        # less to fingerprint
     "net.ipv4.tcp_rfc1337" = 1;           # no TIME_WAIT assassination
     "net.ipv4.tcp_dsack" = 0;
-    "net.ipv4.conf.all.rp_filter" = 1;    # drop spoofed source addresses
+    # Drop spoofed source addresses. Strict on paper, but systemd's
+    # 50-default.conf sets 2 (loose) on each interface and the kernel uses the
+    # higher value, so the effective mode is loose.
+    "net.ipv4.conf.all.rp_filter" = 1;
     "net.ipv4.conf.default.rp_filter" = 1;
     # No ICMP redirects or source routing: nothing may reroute traffic.
     "net.ipv4.conf.all.send_redirects" = 0;

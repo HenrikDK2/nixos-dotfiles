@@ -1,4 +1,4 @@
-{ lib, pkgs, helpers, ... }:
+{ config, lib, pkgs, helpers, ... }:
 
 let
   # nixpkgs deletes KDE's service cache (ksycoca) at every login (twice) and
@@ -56,6 +56,35 @@ in
   systemd.user.timers = {
     drkonqi-sentry-postman.enable = false;
     drkonqi-coredump-cleanup.enable = false;
+  };
+
+  # Plain drop-ins on Plasma's own units (systemd.user.services would also add
+  # NixOS's default PATH and locale variables to them).
+  systemd.user.units = {
+    # libddcutil's display-recheck thread wakes every 100 ms all session.
+    # DDC/CI (monitor brightness over the cable) needs read/write access to
+    # /dev/i2c-*, which only hardware.i2c grants here, so it can't work anyway.
+    "plasma-powerdevil.service" = lib.mkIf (!config.hardware.i2c.enable) {
+      overrideStrategy = "asDropin";
+      text = ''
+        [Service]
+        Environment=POWERDEVIL_NO_DDCUTIL=1
+      '';
+    };
+
+    # Dolphin's FileManager1 daemon is started over D-Bus by "Show in folder"
+    # and never exits; the windows it opens run as their own app units. Stop
+    # it after 15 minutes (124 is timeout's exit code); the next call starts
+    # it again.
+    "plasma-dolphin.service" = {
+      overrideStrategy = "asDropin";
+      text = ''
+        [Service]
+        ExecStart=
+        ExecStart=${pkgs.coreutils}/bin/timeout -k 30s 15m ${pkgs.kdePackages.dolphin}/bin/dolphin --daemon
+        SuccessExitStatus=124
+      '';
+    };
   };
 
   # No dump is ever written (see above), so its socket only sits armed.

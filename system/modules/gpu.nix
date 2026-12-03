@@ -13,6 +13,13 @@ in
         enable = true;
         enable32Bit = true;
       };
+
+      # The per-user Mesa shader cache is shared by the desktop, Faugus/umu
+      # games and Minecraft (Steam games get their own per-game cache, which
+      # Steam already sizes at 5G). At the 1 GB default a large game evicts
+      # its own shaders and compiles them again. Costs disk only; applies at
+      # the next login.
+      environment.sessionVariables.MESA_SHADER_CACHE_MAX_SIZE = "5G";
     }
 
     # NVIDIA variant

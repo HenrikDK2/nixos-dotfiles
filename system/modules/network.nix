@@ -7,6 +7,12 @@
   # path. Nothing here adds iptables rules of its own.
   networking.nftables.enable = true;
 
+  # The kernel already filters loosely: systemd's 50-default.conf sets
+  # rp_filter=2 on each interface, and the kernel uses the higher of "all" and
+  # the interface. The firewall's loose chain would repeat that with a route
+  # lookup on every received packet. IPv6 is off (system-tuning).
+  networking.firewall.checkReversePath = false;
+
   # ModemManager only serves mobile-broadband modems, and it probes serial and
   # USB devices as they appear. NetworkManager turns it on by default.
   networking.modemmanager.enable = false;
