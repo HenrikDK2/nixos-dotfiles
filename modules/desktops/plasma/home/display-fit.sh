@@ -7,6 +7,7 @@
 #   CACHE       where crops are kept, one folder per resolution and source
 #   LINK        the stable path the slideshow points at
 #   SCALE       a fixed scale for every monitor, or empty for automatic
+#   STATE       where the XWayland scale is saved for Home Manager switches
 
 shopt -s nullglob
 
@@ -127,8 +128,12 @@ read -r _ w h < <(awk '{ print $2 * $3, $2, $3 }' <<< "$found" |
 fit_wallpapers "${w}x${h}"
 
 # For XWayland apps, which can't scale per monitor. plasma-manager clears
-# kdeglobals at every switch (overrideConfig); the next login writes it again.
-kwriteconfig6 --file kdeglobals --group KScreen --key ScaleFactor "$(scale_for "$w" "$h")"
+# kdeglobals at every switch (overrideConfig), so the value is also saved for
+# display-fit.nix's activation step to write back after it.
+xscale=$(scale_for "$w" "$h")
+kwriteconfig6 --file kdeglobals --group KScreen --key ScaleFactor "$xscale"
+mkdir -p "$(dirname "$STATE")"
+echo "$xscale" > "$STATE"
 
 if wait_for_kwin; then
   fit_scale "$found"

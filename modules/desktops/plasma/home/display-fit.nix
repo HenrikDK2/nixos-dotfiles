@@ -2,6 +2,7 @@
 
 let
   scale = osConfig.dotfiles.display.scale;
+  state = "${config.xdg.stateHome}/display-fit/xwayland-scale";
 
   display-fit = pkgs.writeShellApplication {
     name = "display-fit";
@@ -20,7 +21,8 @@ let
       WALLPAPERS = "${./files/Wallpapers}";
       CACHE = "${config.xdg.cacheHome}/wallpapers";
       LINK = "${config.xdg.dataHome}/wallpapers/slideshow";
-      SCALE = if scale == null then "" else toString scale;
+      SCALE = if scale == null then "" else lib.strings.floatToString scale;
+      STATE = state;
     };
     text = builtins.readFile ./display-fit.sh;
   };
@@ -43,4 +45,22 @@ lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
     # The Wayland session target; it pulls in KWin and plasmashell.
     Install.WantedBy = [ "plasma-workspace-wayland.target" ];
   };
+
+  # plasma-manager empties kdeglobals at every switch, which would leave
+  # XWayland apps unscaled until the next login: write back the fixed scale
+  # from settings.nix, else the one the last login worked out.
+  home.activation.display-fit-xwayland-scale =
+    let
+      kwrite = v: ''
+        run ${pkgs.kdePackages.kconfig}/bin/kwriteconfig6 --file kdeglobals \
+          --group KScreen --key ScaleFactor "${v}"
+      '';
+    in
+    lib.hm.dag.entryAfter [ "configure-plasma" ] (
+      if scale != null then kwrite (lib.strings.floatToString scale) else ''
+        if [ -r ${lib.escapeShellArg state} ]; then
+          ${kwrite "$(< ${lib.escapeShellArg state})"}
+        fi
+      ''
+    );
 }

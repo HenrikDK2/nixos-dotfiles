@@ -225,7 +225,8 @@ in
       environment.sessionVariables.MESA_VK_WSI_PRESENT_MODE = "immediate";
     })
 
-    (lib.mkIf cfg.protonLowLatency.enable {
+    # Proton only runs for gaming users.
+    (lib.mkIf (cfg.protonLowLatency.enable && config.dotfiles.features.gaming.enable) {
       environment.sessionVariables = {
         PROTON_DXVK_LOWLATENCY = "1";
       } // lib.optionalAttrs cfg.protonLowLatency.vrr {

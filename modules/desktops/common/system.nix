@@ -5,13 +5,14 @@
   # Plasma used to switch these on itself; the rest of the repo relies on
   # them with any desktop. GameBoost's hold switches power profiles through
   # power-profiles-daemon, and the fwupd tuning and maintenance expect fwupd.
-  # COSMIC turns Bluetooth on by default, so it is pinned to today's value.
+  # COSMIC turns Bluetooth on with mkDefault, so it is pinned to today's
+  # value one step above that (a second mkDefault would conflict).
   services.power-profiles-daemon.enable = true;
   services.fwupd.enable = true;
   services.upower.enable = config.powerManagement.enable;
   programs.dconf.enable = true;
   systemd.defaultUnit = "graphical.target";
-  hardware.bluetooth.enable = lib.mkDefault false;
+  hardware.bluetooth.enable = lib.mkOverride 900 false;
 
   # The document portal exposes host files to Flatpak/Snap apps, and none are
   # installed. xdg-desktop-portal logs "Document portal fuse mount point

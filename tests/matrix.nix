@@ -44,6 +44,9 @@ let
         plasma-manager = (hm cfg "henrik").programs.plasma.enable;
         konsole-files = hasFile (hasInfix "konsole") cfg "henrik";
         display-fit = userUnit cfg "henrik" "display-fit";
+        xwayland-scale-kept = (hm cfg "henrik").home.activation ? display-fit-xwayland-scale;
+        proton-low-latency = cfg.environment.sessionVariables ? PROTON_DXVK_LOWLATENCY;
+        no-bluetooth = !cfg.hardware.bluetooth.enable;
         steam-autostart = autostart cfg "henrik" "steam";
         thunderbird-autostart = autostart cfg "henrik" "thunderbird";
         gaming-32bit = cfg.hardware.graphics.enable32Bit;
@@ -69,6 +72,8 @@ let
         fwupd = cfg.services.fwupd.enable;
         gameboost-desktop = (cfg.systemd.services.gameboost.environment.GAMEBOOST_DESKTOP or "") == "cosmic";
         steam-autostart = autostart cfg "henrik" "steam";
+        no-bluetooth = !cfg.hardware.bluetooth.enable;
+        no-system76-power = !cfg.hardware.system76.power-daemon.enable;
       };
     };
 
@@ -81,6 +86,7 @@ let
         no-autostart = !any (k: autostart cfg "henrik" k) [ "steam" "discord" "thunderbird" ];
         no-32bit-alsa = !cfg.services.pipewire.alsa.support32Bit;
         no-ntsync = !elem "ntsync" cfg.boot.kernelModules;
+        no-proton-env = !any (lib.hasPrefix "PROTON_") (attrNames cfg.environment.sessionVariables);
         gc-timer = cfg.nix.gc.automatic;
         optimise-after-gc = any (hasInfix "nix-optimise") cfg.systemd.services.nix-gc.serviceConfig.ExecStartPost;
         fwupd = cfg.services.fwupd.enable;

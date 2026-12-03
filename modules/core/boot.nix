@@ -100,9 +100,4 @@
       done
     '';
   };
-
-  # Mesa RADV Vulkan optimizations
-  environment.sessionVariables = {
-    # MESA_VK_WSI_PRESENT_MODE: latency.globalImmediatePresent in latency.nix
-  };
 }
