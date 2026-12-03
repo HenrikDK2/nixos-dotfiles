@@ -37,7 +37,7 @@ Lifecycle correctness comes first (Phases 0-1). Every adaptive feature in Phases
 | Tracking | One pidfd on `pid[0]`. A switch rewrites the flag only. | start.sh follow-ups keep using dead roots. Processes spawned after +60 s or reparented out of the tree are never boosted. |
 | Leave | Kill only start.sh's bash pid. `unlink(flag)`. Spawn exit.sh without waiting. Resume detection. | B1: a new start.sh can run alongside exit.sh, which then deletes the new STATE, FROZEN and CUPS_STOPPED. Background jobs are orphaned. The gates open mid-restore. |
 | Restore | `state` (`path=value`, first record wins), `cups`, `frozen`, `desktop`. exit.sh re-probes `is_laptop`, `GAMEBOOST_DESKTOP` and `GAMEBOOST_PMQOS`, and falls back to hard-coded defaults when there is no STATE (exit.sh:59-110). | Values that changed during the game are clobbered (B7). A crash mid-restore loses the records (B3). The fallbacks clobber user configuration (B6). |
-| GPU | `profile_indices` takes the first field of the first matching line (start.sh:137-145). | Wrong on the RDNA3/4 header layout: the level is left at `manual` and no 3D profile is applied (B2). |
+| GPU | `profile_indices` takes the first field of the first matching line (start.sh:137-145). | Wrong on smu13.0.7's one-line layout: it writes index 0 (BOOTUP_DEFAULT) instead of 3D_FULL_SCREEN (B2, corrected in P0.6). |
 | Tests | Only `tests/matrix.nix:83` (GAMEBOOST_DESKTOP for cosmic). Raw scripts are not shellchecked (default.nix:40-44). | Every bug in the maps was found by reading the code. |
 
 ---
@@ -50,7 +50,7 @@ These are the accepted ideas that are bug fixes. They land in Phases 0-1 because
 |---|---|---|
 | `signalfd()` unchecked; SIGTERM blocked forever if it fails (daemon #12) | Exit 1 on failure so Restart=on-failure retries | P0.1 / P1.1 |
 | Exclusion patterns veto the Steam reaper and `/Installed Games/…`; glob-as-ERE; `C:/windows/` case; `$`-anchored `/Games/` (daemon #10) | Basename-scoped exclusions, case fix, `( |$)`, escaped dots, regression corpus | P0.2, P0.4 |
-| AMD profile parsing on the header layout leaves `manual` with no profile; B17 (no `*` row) | Format-independent tokenizer plus read-back verification | P0.6 |
+| AMD profile parsing on smu13.0.7's one-line layout writes BOOTUP_DEFAULT; B17 (no `*` row) | Format-independent tokenizer plus read-back verification | P0.6 |
 | exit.sh racing a new start.sh; orphaned background jobs; flag unlinked before the restore (B1, B21, daemon #2/#14) | Process groups, EXITING state, exit.sh removes the flag itself just before `resume_deferred_upgrade` | P1.2, P1.3 |
 | Exit/start thrash and notification spam on short gaps | GRACE state | P1.4 |
 | Tracking switch never re-boosts (daemon #1, B9) | Rebase on switch | P1.5 |
@@ -265,22 +265,28 @@ These items have no behavioural change at runtime except the pattern fixes. They
 - **Rating:** impact low, effort S, risk low.
 
 #### P0.6 Format-independent AMD power-profile selection
+
+> **Correction after checking the kernel source.** The kernel has no name-only header layout. Every generation prints `INDEX NAME` pairs:
+> - one pair per row (`%2d %14s%s:` in smu11, smu13.0.0, smu14 and vega20; `%3d %14s%s:` in vega10 and smu10; smu7 puts the `*` as a separate word);
+> - **smu13.0.7** prints all pairs on one line (`%d %-14s%s`, after 30 spaces).
+>
+> Today's parser takes the first field of that line, so on 13.0.7 GPUs it writes index 0 (BOOTUP_DEFAULT) instead of 3D_FULL_SCREEN. The implemented parser (`scripts/gpu.sh` `pp_profile`) reads every `INDEX NAME[*]` pair on every line. It distrusts the whole file if an index is not its name's enum value, and reports the active profile only when exactly one is marked. The fixtures in `tests/` copy the kernel formats.
 *Merges: hw-amdgpu-profile-parse, the parser part of profiles-gpu-profile.*
 
-- **Goal:** select `3D_FULL_SCREEN` correctly on both the smu11 row layout and the smu13/14 header layout, and never leave the GPU at `manual` without a profile.
+- **Goal:** select `3D_FULL_SCREEN` correctly on every kernel format (one pair per row, or smu13.0.7's single line), and never leave the GPU at `manual` without a profile.
 - **Design:** new `scripts/gpu.sh`, sourced by start.sh and installed next to `session.sh`. status.sh sources it by store path, interpolated into the writeShellApplication text (one line of Nix). It uses bash builtins only (`read -ra`).
-  1. **Row layout:** a line whose first token is an integer and which contains a known profile name. Strip trailing `*` and `:`. The integer is that profile's index.
-  2. **Header layout:** a single line with at least three known names and no leading integer. Index = the stable `PP_SMC_POWER_PROFILE` enum (BOOTUP_DEFAULT 0, 3D_FULL_SCREEN 1, POWER_SAVING 2, VIDEO 3, VR 4, COMPUTE 5, CUSTOM 6, WINDOW_3D 7), which `amdgpu_pp_profile_name` is indexed by. The name's position on the line is a sanity check; if the two disagree, skip and log.
-  3. `cur` = the single name with a `*` suffix. If there are zero or several, **skip the profile write entirely** (fixes B17). power/control is still applied.
+  1. **Pairs:** every `INDEX NAME[*][:]` pair on every line (one per row, or all on one line). The index must equal the name's `PP_SMC_POWER_PROFILE` enum value (BOOTUP_DEFAULT 0, 3D_FULL_SCREEN 1, POWER_SAVING 2, VIDEO 3, VR 4, COMPUTE 5, CUSTOM 6, WINDOW_3D 7, CAPPED 8, UNCAPPED 9). If any pair disagrees, the file is not trusted and no profile is written.
+  2. **Active profile:** a `*` attached to the name or as the next word.
+  3. `cur` = the single marked pair. If there are zero or several, **skip the profile write entirely** (fixes B17). power/control is still applied.
   4. Sequence in `set_gpu_performance` (start.sh:148-177):
      - save `prof=cur`, write `idx` with level `auto`, then re-parse and check that `cur == idx`;
      - only if that fails: `set_saved level=manual`, append `prof=cur` again, write, and re-parse;
      - if it still fails: immediately write back the saved level and log `<4>gameboost: GPU profile not applied (idx=… cur=… layout=…)`.
-  5. checkPhase fixture test: `tests/pp_power_profile_mode.{smu11,smu13}`. Source `gpu.sh` and assert idx/cur.
+  5. checkPhase fixture test: `tests/pp_power_profile_mode.{smu11,smu13_0_0,smu13_0_7,smu7}` plus a no-`*` and a bad-index case (`tests/gpu-parse.sh`).
 - **Cost:** none at runtime. It is fewer forks than today.
 - **Risks:** an unknown layout. The skip path makes this safe.
-- **Verify:** `cat /sys/class/drm/card*/device/pp_power_profile_mode` on the machine (open question: RDNA2 or RDNA3/4). During a game, `gameboost-status` shows `3D_FULL_SCREEN*` and the level `auto`.
-- **Rating:** impact medium (high if the card is RDNA3/4), effort S, risk low.
+- **Verify:** fixture test in checkPhase; on the machine, `gameboost-status` during a game shows the 3D_FULL_SCREEN index as current and the level `auto` (swsmu).
+- **Rating:** impact medium (high on smu13.0.7 GPUs), effort S, risk low.
 
 #### P0.7 NixOS VM test harness
 *robust-nixos-vm-test.*
@@ -895,19 +901,29 @@ Suggested PR order:
 
 ---
 
-## 8. Open questions for the owner
+## 8. Decisions (formerly open questions)
 
-1. **Hardware:**
-   - Which CPU (X3D? single or dual CCD)? This decides P4.4.
-   - Which GPU: RDNA2 or RDNA3/4? Please post `cat /sys/class/drm/card*/device/pp_power_profile_mode`. This decides the urgency of P0.6.
-   - How much RAM? This decides P2.3, P4.6 and P4.7.
-2. **Grace window:** is 5 s right, or do your non-Steam launchers need about 10 s? Should one notification per real exit be the only one?
-3. **Launcher-target Steam games (P0.4b):** should the reaper of a game whose launch target is `…Launcher.exe` hold game mode for the whole session (reaper-specific exclusion set), or keep today's behaviour of tracking the Wine exe?
-4. **Daemon priority during play (P2.2):** may the daemon optionally run SCHED_OTHER nice 19 during game mode, as a measured switch, or must it always stay SCHED_IDLE?
-5. **chrt on the host:** what does `chrt --version` print, and does `chrt -o -T 500000 -p 0 TID` keep nice -11? This decides whether P2.4 needs any C.
-6. **Launcher markers:** are `HEROIC_APP_NAME` and `LUTRIS_GAME_UUID` actually set in your launches?
-7. **Plasma:** is there a plasma-manager key for automatic DND on fullscreen in 6.8.3? Does controller-only play currently dim, lock or suspend?
-8. **Game scope (P4.3):** does Steam still show Running and Stop for a game moved into a transient scope, and does pressure-vessel use a cgroup namespace? This needs a test on the machine.
-9. **Resume (P2.5):** do amdgpu `pp_power_profile_mode` and `amd_x3d_mode` survive S3 on this hardware?
-10. **Raw cgroup writes (P4.2):** does `systemctl --user daemon-reload` mid-game reset a raw-written `cpu.idle` on an app scope?
-11. **LACT:** do you use LACT's own power-profile switching? If yes, start.sh should detect that LACT manages the profile (its config enables profile switching) and skip the GPU profile write automatically.
+The owner asked for these to be settled without them. Each is settled by a test in a container, the upstream source, or the "fully automatic" rule.
+
+1. **Hardware (CPU, GPU, RAM):** no hardware is assumed. Everything is detected at runtime.
+   - P0.6 parses every `pp_power_profile_mode` format in the kernel. This was checked against `swsmu/smu11`, `smu13_0_0`, `smu13_0_7`, `smu14_0_2` and `powerplay/hwmgr` (smu7, vega10/20, smu10). See the correction under P0.6.
+   - P4.4 acts only on a dual-CCD X3D part.
+   - P2.3, P4.6 and P4.7 size themselves from `MemTotal`.
+2. **Grace window: 10 s.** Launcher-to-game handoffs (EA app, Ubisoft Connect, Heroic's Wine start) can take longer than 5 s. Desktop notifications go out only on a real enter or exit, after the grace window. A tracking switch does not notify, so the "Now tracking <name>" notification in P3.1 is dropped.
+3. **Launcher-target Steam games: the reaper holds game mode for the whole session.** Implemented in P0.4b as `-X`. Reapers see only the EA exclusion (`patterns.nix` `reaperExcludes`).
+4. **Daemon priority during play: always SCHED_IDLE, no switch.** If the connector buffer overflows because the daemon is starved, it falls back to a rescan, which is slower but correct.
+5. **`chrt` custom slice keeps nice:** tested on kernel 6.18 with util-linux 2.42.4 (nixpkgs). `chrt -o -T 500000 -p 0 PID` sets `runtime 500000` and leaves nice at -11. util-linux 2.39 rejects `-T` for SCHED_OTHER; nixpkgs ships 2.42. P2.4 needs no C.
+6. **Launcher markers:**
+   - Lutris sets `LUTRIS_GAME_UUID` (lutris/game.py reads it back from the game thread's env).
+   - Heroic sets `HEROIC_APP_NAME`, `HEROIC_APP_RUNNER` and `HEROIC_APP_SOURCE` (src/backend/launcher.ts).
+   - P3.3 uses `LUTRIS_GAME_UUID=` and `HEROIC_APP_NAME=` as built-in markers.
+7. **Plasma DND and idle:**
+   - plasma-workspace's `donotdisturbsettings.kcfg` defaults `WhenFullscreen=true`, and this repo does not override it. P4.9 step 1 is therefore already in effect and is dropped.
+   - P4.9 step 2 (idle inhibit during game mode) ships automatically. SDL games inhibit idle on their own; Wine/Proton and other non-SDL games may not.
+8. **Game scope:**
+   - Steam tracks a game by its reaper process, not by cgroup.
+   - pressure-vessel's bwrap does not unshare the cgroup namespace (`--unshare-cgroup` is not in its default arguments).
+   - So P4.3 proceeds: move the tree into the scope, and fall back to today's cpu.weight write when `StartTransientUnit` fails.
+9. **Resume:** settings are re-applied unconditionally after resume. The writes are idempotent and the first-original rule keeps the records right, so it does not matter which values survive S3.
+10. **Raw cgroup writes vs. daemon-reload:** systemd re-realizes the cgroup attributes of loaded units on `daemon-reload` (including after `nixos-rebuild switch` and Home Manager activation), which can reset a raw `cpu.idle`/`cpu.weight` write. P4.2 therefore uses runtime unit properties (`set-property --runtime`). The raw write stays only as the fallback when the user manager is unreachable.
+11. **LACT:** detected automatically (implemented in P0.6). When `lactd.service` is active and `/etc/lact/config.yaml` has `auto_switch_profiles: true` (a field of LACT's `Config`), start.sh leaves the GPU power profile to LACT. `power/control` is still set.

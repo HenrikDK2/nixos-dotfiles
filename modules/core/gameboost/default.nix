@@ -1,16 +1,20 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, utils, ... }:
 
 let
   pmqos = config.latency.gamePmQos;
 
+  # Detection patterns: built-in data (patterns.nix), checked below.
+  patterns = import ./patterns.nix { inherit lib; };
+  flag = "/run/gameboost/running.flag";
+
   gameboost = pkgs.stdenv.mkDerivation {
     name = "gameboost";
 
-    # Only the C sources and hook scripts: edits to the Nix files don't
-    # rebuild the package.
+    # Only the C sources, hook scripts and their tests: edits to the Nix
+    # files (patterns included) don't rebuild the package.
     src = lib.fileset.toSource {
       root = ./.;
-      fileset = lib.fileset.unions [ ./src ./scripts ];
+      fileset = lib.fileset.unions [ ./src ./scripts ./tests ];
     };
 
     dontConfigure = true;
@@ -32,22 +36,70 @@ let
       runHook postBuild
     '';
 
+    # Static checks, so a shell or C regression fails `nixos-rebuild` instead
+    # of the restore path at the end of a game.
+    doCheck = true;
+    nativeCheckInputs = [ pkgs.shellcheck ];
+    checkPhase = ''
+      runHook preCheck
+
+      shellcheck -x -P scripts scripts/start.sh scripts/exit.sh \
+        scripts/notify.sh scripts/session.sh scripts/gpu.sh
+      # Warnings are shown, not fatal: the release flags stay -Wall.
+      $CC -fsyntax-only -Wall -Wextra -Wformat=2 src/*.c
+      bash tests/gpu-parse.sh scripts/gpu.sh tests
+
+      runHook postCheck
+    '';
+
     installPhase = ''
       runHook preInstall
 
       install -d "$out/libexec/gameboost"
 
       install -m755 gameboostd gameboost-hold gameboost-pmqos \
-        scripts/main.sh scripts/start.sh scripts/exit.sh scripts/notify.sh \
+        scripts/start.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
       # Sourced by the hook scripts, or run through python3: not executables.
-      install -m644 scripts/session.sh scripts/pageout.py "$out/libexec/gameboost/"
+      install -m644 scripts/session.sh scripts/gpu.sh scripts/pageout.py \
+        "$out/libexec/gameboost/"
 
       runHook postInstall
     '';
   };
+
+  daemon = "${gameboost}/libexec/gameboost/gameboostd";
+  patternArgs = [ "-m" patterns.game "-x" patterns.exclude "-X" patterns.reaperExclude ];
+
+  # A pattern that doesn't compile, or that changes what the corpus in
+  # tests/cmdlines.tsv expects, fails the build rather than the service.
+  patternsCheck = pkgs.runCommand "gameboost-patterns-check" { } ''
+    export LC_ALL=C
+    ${lib.escapeShellArgs ([ daemon "-n" ] ++ patternArgs)} ||
+      { echo "gameboost: invalid detection patterns (patterns.nix)" >&2; exit 1; }
+    ${lib.escapeShellArgs ([ daemon "-t" ] ++ patternArgs)} \
+      < ${./tests/cmdlines.tsv} > log || { grep -v '^\(game\|excluded\|none\)	' log >&2; exit 1; }
+    touch $out
+  '';
+
+  # Tools that also renice games or set the governor/EPP, and would fight
+  # GameBoost over them. Looked up by path: an option missing from this
+  # nixpkgs counts as off.
+  conflicts = {
+    "programs.gamemode.enable" = "renices games and sets the CPU governor";
+    "services.ananicy.enable" = "renices processes by its own rules";
+    "services.system76-scheduler.enable" = "renices processes and sets cgroup weights";
+    "services.auto-cpufreq.enable" = "sets the CPU governor and EPP";
+  };
+  enabled = path: lib.attrByPath (lib.splitString "." path) false config == true;
 in
 {
+  warnings = lib.mapAttrsToList
+    (path: what: "GameBoost: ${path} is on; it ${what}, which GameBoost also does during games.")
+    (lib.filterAttrs (path: _: enabled path) conflicts);
+
+  system.checks = [ patternsCheck ];
+
   # Let Wine/Proton set its own thread priorities. wineserver maps Windows
   # priorities to nice values only when RLIMIT_NICE allows it: with -11 a
   # normal thread runs at 0, a TIME_CRITICAL one at -11 and DXVK's
@@ -63,7 +115,9 @@ in
     (pkgs.writeShellApplication {
       name = "gameboost-status";
       runtimeInputs = with pkgs; [ coreutils systemd ];
-      text = builtins.readFile ./scripts/status.sh;
+      text = ''
+        GPU_SH=${gameboost}/libexec/gameboost/gpu.sh
+      '' + builtins.readFile ./scripts/status.sh;
     })
   ];
 
@@ -137,7 +191,7 @@ in
       "graphical.target"
     ];
 
-    # Used only by the one-shot hook scripts; the daemon itself needs nothing.
+    # Used only by the hook scripts; the daemon itself needs nothing.
     path = with pkgs; [
       bash
       coreutils   # id
@@ -154,17 +208,24 @@ in
     # Tells start.sh and exit.sh which desktop's session to adjust for the
     # game (KWin effects under Plasma, the compositor's priority under COSMIC).
     environment.GAMEBOOST_DESKTOP = config.dotfiles.desktop;
+    # gameboostd's patterns are byte-wise (as checked at build time), and the
+    # hook scripts expect C collation; also reaches ExecStopPost's exit.sh.
+    environment.LC_ALL = "C";
 
     serviceConfig = {
       Type = "simple";
 
-      ExecStart =
-        "${pkgs.bash}/bin/bash ${gameboost}/libexec/gameboost/main.sh";
+      # The patterns are passed on the command line: escapeSystemdExecArgs
+      # quotes them and escapes the "\", "$" and "%" systemd would expand.
+      ExecStart = utils.escapeSystemdExecArgs ([ daemon ] ++ patternArgs ++ [
+        "-d" "${gameboost}/libexec/gameboost"
+        "-f" flag
+      ]);
 
       # The daemon runs exit.sh itself on SIGTERM. This covers a crash or
       # SIGKILL while game mode was active.
       ExecStopPost =
-        "-${pkgs.bash}/bin/bash -c '[ -f /run/gameboost/running.flag ] && exec ${gameboost}/libexec/gameboost/exit.sh || true'";
+        "-${pkgs.bash}/bin/bash -c '[ -f ${flag} ] && exec ${gameboost}/libexec/gameboost/exit.sh || true'";
 
       Restart = "on-failure";
       RestartSec = "2s";

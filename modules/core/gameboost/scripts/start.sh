@@ -13,6 +13,9 @@ FLAG=/run/gameboost/running.flag
 # as_user, shared by the hook scripts.
 # shellcheck source=session.sh
 . "${BASH_SOURCE[0]%/*}/session.sh"
+# pp_profile: amdgpu's power profile table.
+# shellcheck source=gpu.sh
+. "${BASH_SOURCE[0]%/*}/gpu.sh"
 
 # Files whose original value is already in $STATE. Seeded from an existing
 # $STATE so originals left by an interrupted run are never overwritten.
@@ -131,22 +134,58 @@ try_write() {
     echo "$2" > "$1" 2>/dev/null
 }
 
-# profile_indices FILE: set idx to the first field of the first line naming
-# 3D_FULL_SCREEN and cur to that of the first line containing '*' (the active
-# profile).
-profile_indices() {
+# lact_switches_profiles: LACT (services.lact) is running and switches its
+# own profiles by rule, which may include the GPU power profile: leave the
+# profile to it rather than have both write it.
+lact_switches_profiles() {
     local line
-    idx= cur=
-    while IFS= read -r line || [ -n "$line" ]; do
-        [[ -z $idx && $line == *3D_FULL_SCREEN* ]] && read -r idx _ <<< "$line"
-        [[ -z $cur && $line == *\** ]] && read -r cur _ <<< "$line"
-        [[ -n $idx && -n $cur ]] && break
-    done 2>/dev/null < "$1"
+    systemctl is-active --quiet lactd.service 2>/dev/null || return 1
+    while IFS= read -r line; do
+        [[ $line == auto_switch_profiles:*true* ]] && return 0
+    done 2>/dev/null < /etc/lact/config.yaml
+    return 1
+}
+
+# set_profile GPU: switch GPU's power profile to 3D_FULL_SCREEN and check it
+# took. swsmu GPUs (Navi/RDNA dGPUs, Renoir, Van Gogh) accept a profile in
+# "auto", which keeps the driver's own workload switching; "manual" would
+# turn that off. powerplay GPUs (Polaris/Tonga/Fiji, Vega10/20, Raven/Picasso
+# APUs) need "manual", so that is the fallback when "auto" doesn't take. The
+# original is saved before any write, so an interrupted start.sh never leaves
+# a profile that exit.sh cannot undo. When the active profile can't be read
+# back, nothing is changed: a profile GameBoost can't verify, it can't
+# restore either.
+set_profile() {
+    local prof=$1/pp_power_profile_mode level=$1/power_dpm_force_performance_level orig lvl=''
+
+    pp_profile "$prof"
+    [[ -n $pp_idx ]] || return 0
+    if [[ -z $pp_cur ]]; then
+        echo "<4>gameboost: $1: GPU profile left alone, active profile unclear (layout $pp_layout)" >&2
+        return 0
+    fi
+    [[ $pp_cur == "$pp_idx" ]] && return 0
+    orig=$pp_cur
+
+    save_original "$prof" "$orig"
+    try_write "$prof" "$pp_idx" && pp_profile "$prof" && [[ $pp_cur == "$pp_idx" ]] && return 0
+
+    read -r lvl 2>/dev/null < "$level"
+    if set_saved "$level" manual; then
+        # Record the profile again after the level: exit.sh restores newest
+        # first, so it puts the profile back while the level is still manual.
+        printf '%s=%s\n' "$prof" "$orig" >> "$STATE"
+        try_write "$prof" "$pp_idx" && pp_profile "$prof" && [[ $pp_cur == "$pp_idx" ]] && return 0
+        # Didn't take either way: don't keep the GPU in manual for nothing.
+        [[ -n $lvl ]] && try_write "$level" "$lvl"
+    fi
+    echo "<4>gameboost: $1: GPU profile not applied (3D_FULL_SCREEN=$pp_idx, active ${pp_cur:-?}, layout $pp_layout)" >&2
 }
 
 # Force performance mode on all GPUs (VGA, 3D, display controllers)
 set_gpu_performance() {
-    local gpu class prof idx cur
+    local gpu class lact=0
+    lact_switches_profiles && lact=1
 
     for gpu in /sys/bus/pci/devices/*; do
         read -r class 2>/dev/null < "$gpu/class" || continue
@@ -154,26 +193,8 @@ set_gpu_performance() {
 
         set_saved "$gpu/power/control" on
 
-        # AMD: 3D_FULL_SCREEN by name; save the active (*) row's index.
-        prof=$gpu/pp_power_profile_mode
-        [ -w "$prof" ] || continue
-        profile_indices "$prof"
-        [ -n "$idx" ] || continue
-
-        # swsmu GPUs (Navi/RDNA dGPUs, Renoir, Van Gogh) accept a profile in
-        # "auto", which keeps the driver's own workload switching; "manual"
-        # would turn that off. powerplay GPUs (Polaris/Tonga/Fiji, Vega10/20,
-        # Raven/Picasso APUs) reject it unless the level is "manual", so fall
-        # back to that only when the first write fails. The original is saved
-        # before any write, so an interrupted start.sh never leaves a profile
-        # that exit.sh cannot undo.
-        [ -n "$cur" ] && save_original "$prof" "$cur"
-        try_write "$prof" "$idx" && continue
-        set_saved "$gpu/power_dpm_force_performance_level" manual || continue
-        # Record the profile again after the level: exit.sh restores newest
-        # first, so it puts the profile back while the level is still manual.
-        [ -n "$cur" ] && printf '%s=%s\n' "$prof" "$cur" >> "$STATE"
-        try_write "$prof" "$idx"
+        # AMD only: other drivers have no such file.
+        [ -w "$gpu/pp_power_profile_mode" ] && ((!lact)) && set_profile "$gpu"
     done
 }
 
@@ -329,7 +350,7 @@ RENDER_SAMPLE_S=3
 RENDER_MIN_BUSY=20       # percent of one CPU over the sample
 
 boost_render_thread() {
-    local pid t tid name line head rest policy run base state d best= best_name= best_d=0 pref= pref_name= pref_d=0
+    local pid t tid name line head rest policy run base state d best='' best_name='' best_d=0 pref='' pref_name='' pref_d=0
     local -a f
     local -A t0=()
 

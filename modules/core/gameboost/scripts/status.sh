@@ -46,21 +46,19 @@ fi
 
 [[ -s $state ]] || exit 0
 
+# pp_profile, from the package (default.nix puts its path in GPU_SH).
+# shellcheck source=/dev/null
+. "$GPU_SH"
+
 # current FILE: the file's value, with the active entry of "[a] b c" lists,
-# or the index of the "*" row for amdgpu's pp_power_profile_mode table (its
-# first line is a header), which is what start.sh saved.
+# or the active profile's index for amdgpu's pp_power_profile_mode table,
+# which is what start.sh saved.
 current() {
-    local v='' line
+    local v=''
     if [[ $1 == */pp_power_profile_mode ]]; then
         [[ -r $1 ]] || { printf 'gone'; return; }
-        while IFS= read -r line || [[ -n $line ]]; do
-            if [[ $line == *\** ]]; then
-                read -r v _ <<< "$line"
-                printf '%s' "$v"
-                return
-            fi
-        done < "$1"
-        printf '?'
+        pp_profile "$1"
+        printf '%s' "${pp_cur:-?}"
         return
     fi
     read -r v 2>/dev/null < "$1" || { printf 'gone'; return; }

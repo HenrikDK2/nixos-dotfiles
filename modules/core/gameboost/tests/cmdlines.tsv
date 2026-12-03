@@ -1,0 +1,51 @@
+# Detection regression corpus for `gameboostd -t` (checked at build time).
+# EXPECT<TAB>CMDLINE, EXPECT one of: game, excluded (a game pattern matched
+# but an exclusion vetoed it), none (no game pattern matched). CMDLINE is the
+# command line as gameboostd sees it: arguments joined by single spaces.
+
+# Steam reaper: native, Proton, a launcher target (kept: reapers only see the
+# reaper exclusions), an install script, and the EA app (vetoed).
+game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=570 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/dota 2 beta/game/dota.sh +engine_experimental
+game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1245620 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point --verb=waitforexitandrun -- /home/u/.local/share/Steam/steamapps/common/Proton - Experimental/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/ELDEN RING/Game/start_protected_game.exe
+game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=377160 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton 9.0 (Beta)/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/Fallout 4/Fallout4Launcher.exe
+none	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=228980 Install=1 -- /home/u/.local/share/Steam/steamapps/common/Steamworks Shared/_CommonRedist/vcredist/2022/VC_redist.x64.exe /q
+excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1237970 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton 9.0 (Beta)/proton waitforexitandrun C:/Program Files/Electronic Arts/EA Desktop/EA Desktop/EALauncher.exe link2ea://launchgame/1237970
+
+# Proton / Wine processes: Windows paths in either separator.
+game	/home/u/.local/share/Steam/steamapps/common/Proton - Experimental/proton waitforexitandrun /home/u/Games/witcher3/bin/x64/witcher3.exe
+game	Z:\home\u\Games\witcher3\bin\x64\witcher3.exe
+game	Z:/home/u/Games/witcher3/bin/x64/witcher3.exe
+game	Z:\home\u\Installed Games\Some Game\game.exe
+game	/home/u/.local/share/umu/steamrt3/umu-shim /home/u/.local/share/Steam/compatibilitytools.d/GE-Proton9-20/proton waitforexitandrun /home/u/Games/x/game.exe
+excluded	Z:\home\u\Games\Fallout 4\Fallout4Launcher.exe
+excluded	Z:\home\u\Games\Heroic\Game\GameLauncherHelper.exe
+excluded	Z:\home\u\Games\Game\Setup.exe
+excluded	Z:\home\u\Games\Game\vcredist_x64.exe /q
+excluded	Z:\home\u\Games\Game\Uninstall.exe
+excluded	Z:\home\u\Games\Game\GameUpdater.exe --silent
+excluded	C:\windows\system32\winedevice.exe
+excluded	c:\windows\system32\conhost.exe --headless
+excluded	C:\Windows\System32\rundll32.exe setupapi,InstallHinfSection
+excluded	C:\Program Files (x86)\Steam\bin\d3ddriverquery64.exe
+excluded	C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe link2ea://launchgame/1237970
+excluded	Z:\home\u\Games\Skyrim\MO2\ModOrganizer.exe
+# Known limitation: an .exe name with a space is not caught by the launcher
+# exclusion (the command line has lost its argument boundaries).
+game	Z:\home\u\Games\Foo\Game Launcher.exe
+
+# Native games.
+game	/home/u/Games/Celeste/Celeste.x86_64
+game	/home/u/Games/Some Game/Game.x86_64 -windowed
+game	/home/u/Games/x.AppImage --fullscreen
+game	/home/u/.local/share/Steam/steamapps/common/ProjectZomboid/projectzomboid/ProjectZomboid64
+excluded	/home/u/.local/share/Steam/steamapps/common/ProjectZomboid/projectzomboid/ProjectZomboid64 -servername foo
+game	/nix/store/abc-openjdk-21/bin/java -Xmx4G -cp /home/u/.minecraft/libraries/a.jar:/home/u/.minecraft/versions/1.21/1.21.jar net.minecraft.client.main.Main
+
+# Tools and scripts that touch game files.
+excluded	find /home/u/Games/Celeste/Celeste.x86_64 -newer /tmp/x
+excluded	sudo find /home/u/Games/Celeste/Celeste.x86_64 -newer /tmp/x
+excluded	timeout 60 rsync -a /home/u/Games/a.x86_64 /mnt/backup/
+excluded	/home/u/Games/run.sh /home/u/Games/a.x86_64
+excluded	bash /home/u/Games/start.sh /home/u/Games/a.x86_64
+none	yay -S foo
+none	/usr/bin/python3 /home/u/.local/bin/umu-run /home/u/Games/x/game

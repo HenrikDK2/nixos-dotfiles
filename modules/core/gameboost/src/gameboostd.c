@@ -1,8 +1,9 @@
 /* gameboostd: event-driven game detector for GameBoost.
  *
- *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -d SCRIPT_DIR [-f FLAG_FILE]
+ *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] [-X REAPER_EXCLUDE_ERE] -d SCRIPT_DIR [-f FLAG_FILE]
  *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -1     one scan, print matches
  *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -n     validate patterns, exit
+ *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -t     classify stdin lines
  *
  * Instead of reading every /proc/PID/cmdline on a timer, it subscribes to the
  * kernel's exec events (netlink proc connector) and only looks at processes
@@ -104,6 +105,29 @@ struct altset {
 };
 
 static struct altset games, excls;
+
+/* Steam's reaper ("…/reaper SteamLaunch AppId=N -- TARGET…") lives for the
+ * whole game session, so a reaper match is the best process to track. Its
+ * command line holds the launch target too, and the general exclusions are
+ * written for single programs: a target that is a launcher (Fallout4Launcher
+ * .exe) would veto the whole session. With -X, reapers are checked against
+ * that smaller set instead. */
+static struct altset rexcls;
+static int have_rexcls;
+
+static int is_reaper(const char *s, size_t n) {
+  const char *sp = memchr(s, ' ', n);
+  if (!sp)
+    return 0;
+  size_t first = (size_t)(sp - s);
+  static const char tail[] = "reaper SteamLaunch ";
+  size_t tl = sizeof tail - 1;
+  /* argv[0] ends in "reaper" (bare or after '/'), then "SteamLaunch ". */
+  if (first < 6 || n < first + 13)
+    return 0;
+  const char *b = sp - 6;
+  return (b == s || b[-1] == '/') && !memcmp(b, tail, tl);
+}
 
 /* p -> '[': returns the closing ']' of the bracket expression, or NULL. */
 static const char *skip_bracket(const char *p) {
@@ -434,8 +458,12 @@ static ssize_t read_cmdline_fd(const char *pid, char *buf, char **out,
   return e - s;
 }
 
+static struct altset *excl_for(const char *cmd, size_t n) {
+  return have_rexcls && is_reaper(cmd, n) ? &rexcls : &excls;
+}
+
 static int is_game(const char *cmd, size_t n) {
-  return set_matches(&games, cmd, n) && !set_matches(&excls, cmd, n);
+  return set_matches(&games, cmd, n) && !set_matches(excl_for(cmd, n), cmd, n);
 }
 
 static ssize_t read_cmdline(pid_t pid, char *buf, char **out) {
@@ -580,7 +608,11 @@ static int cn_open(void) {
   struct sockaddr_nl a = {.nl_family = AF_NETLINK, .nl_groups = CN_IDX_PROC};
   int rcv = 1 << 20; /* room for ~2 s of exec bursts; overflow -> full scan */
 
-  setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &rcv, sizeof rcv);
+  /* Needs CAP_NET_ADMIN; without it the default buffer overflows sooner and
+   * bursts fall back to a full scan, which is slower but still correct. */
+  if (setsockopt(s, SOL_SOCKET, SO_RCVBUFFORCE, &rcv, sizeof rcv))
+    fprintf(stderr, "gameboostd: SO_RCVBUFFORCE: %s (small event buffer)\n",
+            strerror(errno));
   if (bind(s, (void *)&a, sizeof a) ||
       cn_control(s, PROC_CN_MCAST_LISTEN, PROC_EVENT_EXEC)) {
     close(s);
@@ -663,7 +695,10 @@ static void logmsg(const char *fmt, ...) {
 }
 
 /* Run a helper script at normal priority (we run SCHED_IDLE / nice 19 / idle
- * I/O, which children would otherwise inherit and starve under game load). */
+ * I/O, which children would otherwise inherit and starve under game load).
+ * The vfork child shares our memory until execv, so it makes only raw
+ * syscalls (sigprocmask, sched_setscheduler, setpriority, ioprio_set, execv)
+ * and touches no libc state: the same shape as glibc's posix_spawn. */
 static pid_t spawn(char *const argv[]) {
   pid_t pid = vfork();
   if (pid == 0) {
@@ -1037,23 +1072,93 @@ static void unsubscribe(void) {
 
 static int usage(void) {
   fprintf(stderr, "usage: gameboostd -m GAME_ERE [-x EXCL_ERE] "
-                  "(-d SCRIPT_DIR [-f FLAG] | -1 | -n)\n");
+                  "[-X REAPER_EXCL_ERE] (-d SCRIPT_DIR [-f FLAG] | -1 | -n | "
+                  "-t)\n");
   return 2;
 }
 
+/* -t: classify command lines from stdin, one per line, as
+ * "[EXPECT<TAB>]CMDLINE" with EXPECT one of game, excluded, none, and print
+ * "VERDICT<TAB>CMDLINE". Every line is decided twice: by the production path
+ * (per-alternative literal/sequence gates, lazy regcomp) and by regexec of
+ * each whole ERE; the two must agree. Covers the static classification only,
+ * not exec timing, the first-check delay or the Wine rename watch.
+ * Exit 0 when all agree and meet expectations, 1 on a missed expectation,
+ * 2 on a fast-path/oracle disagreement (or invalid patterns). */
+static const char *verdict(int game, int excl) {
+  return !game ? "none" : excl ? "excluded" : "game";
+}
+
+static int classify(const char *game_pat, const char *excl_pat,
+                    const char *rexcl_pat) {
+  regex_t g, x, rx;
+  char line[CMD_MAX + 64];
+  int rc = 0;
+  unsigned long lineno = 0;
+
+  if (regcomp(&g, game_pat, REG_EXTENDED | REG_NOSUB) ||
+      (excl_pat && regcomp(&x, excl_pat, REG_EXTENDED | REG_NOSUB)) ||
+      (rexcl_pat && regcomp(&rx, rexcl_pat, REG_EXTENDED | REG_NOSUB)))
+    return 2;
+
+  while (fgets(line, sizeof line, stdin)) {
+    ++lineno;
+    size_t n = strcspn(line, "\n");
+    line[n] = '\0';
+    if (!n || line[0] == '#')
+      continue;
+
+    char *expect = NULL, *cmd = line, *tab = strchr(line, '\t');
+    if (tab) {
+      *tab = '\0';
+      expect = line;
+      cmd = tab + 1;
+    }
+    n = strlen(cmd);
+    if (n > CMD_MAX - 1) /* as read_cmdline_fd's single read */
+      cmd[n = CMD_MAX - 1] = '\0';
+
+    int reaper = rexcl_pat && is_reaper(cmd, n);
+    int fg = set_matches(&games, cmd, n);
+    int fx = set_matches(excl_for(cmd, n), cmd, n);
+    int og = !regexec(&g, cmd, 0, NULL, 0);
+    int ox = reaper ? !regexec(&rx, cmd, 0, NULL, 0)
+                    : excl_pat && !regexec(&x, cmd, 0, NULL, 0);
+    const char *v = verdict(fg, fx);
+
+    if (fg != og || fx != ox) {
+      printf("DIFF\tline %lu: fast game=%d excl=%d, regexec game=%d excl=%d"
+             "\t%s\n", lineno, fg, fx, og, ox, cmd);
+      rc = 2;
+    } else if (expect && strcmp(expect, v)) {
+      printf("FAIL\tline %lu: expected %s, got %s\t%s\n", lineno, expect, v,
+             cmd);
+      if (!rc)
+        rc = 1;
+    } else {
+      printf("%s\t%s\n", v, cmd);
+    }
+  }
+  return rc;
+}
+
 int main(int argc, char **argv) {
-  const char *game_pat = NULL, *excl_pat = NULL;
-  int check_only = 0, once = 0;
+  const char *game_pat = NULL, *excl_pat = NULL, *rexcl_pat = NULL;
+  int check_only = 0, once = 0, test = 0;
 
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "-n"))
       check_only = 1;
     else if (!strcmp(argv[i], "-1"))
       once = 1;
+    else if (!strcmp(argv[i], "-t"))
+      test = 1;
     else if (i + 1 < argc && !strcmp(argv[i], "-m"))
       game_pat = argv[++i];
     else if (i + 1 < argc && !strcmp(argv[i], "-x"))
       excl_pat = argv[++i];
+    else if (i + 1 < argc && !strcmp(argv[i], "-X"))
+      rexcl_pat = argv[++i];
     else if (i + 1 < argc && !strcmp(argv[i], "-d"))
       script_dir = argv[++i];
     else if (i + 1 < argc && !strcmp(argv[i], "-f"))
@@ -1061,17 +1166,22 @@ int main(int argc, char **argv) {
     else
       return usage();
   }
-  if (!game_pat || (!check_only && !once && !script_dir))
+  if (!game_pat || (!check_only && !once && !test && !script_dir))
     return usage();
 
   split_alts(game_pat, &games);
   if (excl_pat)
     split_alts(excl_pat, &excls);
+  if (rexcl_pat) {
+    split_alts(rexcl_pat, &rexcls);
+    have_rexcls = 1;
+  }
 
   if (check_only) { /* compile everything once to validate */
     regex_t r;
     if (regcomp(&r, game_pat, REG_EXTENDED | REG_NOSUB) ||
-        (excl_pat && regcomp(&r, excl_pat, REG_EXTENDED | REG_NOSUB)))
+        (excl_pat && regcomp(&r, excl_pat, REG_EXTENDED | REG_NOSUB)) ||
+        (rexcl_pat && regcomp(&r, rexcl_pat, REG_EXTENDED | REG_NOSUB)))
       return 2;
     for (int i = 0; i < games.n; ++i)
       if (compile_alt(&games.v[i]))
@@ -1079,8 +1189,14 @@ int main(int argc, char **argv) {
     for (int i = 0; i < excls.n; ++i)
       if (compile_alt(&excls.v[i]))
         return 2;
+    for (int i = 0; i < rexcls.n; ++i)
+      if (compile_alt(&rexcls.v[i]))
+        return 2;
     return 0;
   }
+
+  if (test)
+    return classify(game_pat, excl_pat, rexcl_pat);
 
   self = getpid();
   procfd = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -1102,6 +1218,10 @@ int main(int argc, char **argv) {
   sigaddset(&ss, SIGINT);
   sigprocmask(SIG_BLOCK, &ss, NULL);
   sigfd = signalfd(-1, &ss, SFD_CLOEXEC);
+  if (sigfd < 0) { /* SIGTERM would stay blocked forever: let systemd retry */
+    logmsg("signalfd: %s", strerror(errno));
+    return 1;
+  }
 
   sock = cn_open();
   if (sock >= 0)

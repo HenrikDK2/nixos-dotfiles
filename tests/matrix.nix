@@ -43,6 +43,8 @@ let
   hasFile = pred: cfg: user: any pred (homeFiles cfg user);
   autostart = cfg: user: key: hasFile (f: f == ".config/autostart/${key}.desktop") cfg user;
   userUnit = cfg: user: name: (hm cfg user).systemd.user.services ? ${name};
+  gbEnv = cfg: name: cfg.systemd.services.gameboost.environment.${name} or "";
+  gbExec = cfg: toString cfg.systemd.services.gameboost.serviceConfig.ExecStart;
 
   # Each case: the settings it applies and named checks on the result.
   all = {
@@ -63,6 +65,13 @@ let
         lact = cfg.services.lact.enable;
         amd-audio-off = elem "amdgpu.audio=0" cfg.boot.kernelParams;
         no-gpu-warning = !any (hasInfix "no GPU driver") cfg.warnings;
+        gameboost-desktop = gbEnv cfg "GAMEBOOST_DESKTOP" == "plasma";
+        gameboost-pmqos = gbEnv cfg "GAMEBOOST_PMQOS" == (if cfg.latency.gamePmQos.enable then "1" else "0");
+        gameboost-direct-exec = hasInfix "gameboostd" (gbExec cfg) && hasInfix "reaper SteamLaunch" (gbExec cfg);
+        gameboost-patterns-checked = any (d: (d.name or "") == "gameboost-patterns-check") cfg.system.checks;
+        gameboost-hold-part-of = elem "gameboost.service" cfg.systemd.services.gameboost-hold.partOf;
+        gameboost-no-conflicts = !any (hasInfix "GameBoost:") cfg.warnings;
+        no-gamemode = !cfg.programs.gamemode.enable;
       };
     };
 
@@ -136,6 +145,7 @@ let
         no-amd = !elem "amdgpu.msi=1" cfg.boot.kernelParams;
         lact = cfg.services.lact.enable;
         ac-only-autostart = hasFile (hasInfix "ac.conf") cfg "tester";
+        gameboost-pmqos = gbEnv cfg "GAMEBOOST_PMQOS" == (if cfg.latency.gamePmQos.enable then "1" else "0");
       };
     };
 
@@ -154,6 +164,13 @@ let
         no-lact = !cfg.services.lact.enable;
         no-nvidia = !elem "nvidia" cfg.services.xserver.videoDrivers;
         no-amd-audio-param = !elem "amdgpu.audio=0" cfg.boot.kernelParams;
+      };
+    };
+
+    gameboost-conflict = {
+      modules = [ desktopAmd { programs.gamemode.enable = true; } ];
+      checks = cfg: {
+        warns = any (hasInfix "GameBoost: programs.gamemode.enable") cfg.warnings;
       };
     };
 
