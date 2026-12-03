@@ -95,7 +95,12 @@ pkgs.testers.runNixOSTest {
         )
         machine.wait_until_fails("test -e /run/gameboost/state", timeout=120)
         # start.sh and the jobs it left in the background went with game mode.
-        machine.wait_until_fails("pgrep -f libexec/gameboost/start.sh", timeout=30)
+        # "[l]" keeps the pattern from matching the shell running pgrep.
+        try:
+            machine.wait_until_fails("pgrep -f '[l]ibexec/gameboost/start[.]sh'", timeout=30)
+        except Exception:
+            print(machine.succeed("pgrep -af '[l]ibexec/gameboost/start[.]sh' || true"))
+            raise
 
     def hold_desktop_lock(seconds):
         # A desktop record makes exit.sh wait for the lock in restore_desktop.
