@@ -16,12 +16,22 @@ let
   lib = base.pkgs.lib;
   inherit (lib) mkForce elem any hasInfix attrNames attrValues;
 
-  # The machine this runs on decides nothing: every case states its hardware.
-  machine = gpu: formFactor: {
+  # Neither this machine nor settings.nix decides anything: every case states
+  # its hardware and starts from one test user with every bundle.
+  tester = {
+    initialPassword = "test";
+    groups = [ "wheel" ];
+    git = { name = "Tester"; email = "tester@example.org"; };
+    bundles = [ "gaming" "development" "media" "communication" "downloads" ];
+  };
+  machineWith = users: gpu: formFactor: {
     dotfiles.hardware.gpu = mkForce gpu;
     dotfiles.hardware.formFactor = mkForce formFactor;
+    dotfiles.users = mkForce users;
   };
+  machine = machineWith { inherit tester; };
   desktopAmd = machine [ "amd" ] "desktop";
+  amdWith = users: machineWith users [ "amd" ] "desktop";
 
   eval = modules: (base.extendModules { inherit modules; }).config;
 
@@ -41,14 +51,14 @@ let
       checks = cfg: {
         plasma6 = cfg.services.desktopManager.plasma6.enable;
         no-cosmic = !cfg.services.desktopManager.cosmic.enable;
-        plasma-manager = (hm cfg "henrik").programs.plasma.enable;
-        konsole-files = hasFile (hasInfix "konsole") cfg "henrik";
-        display-fit = userUnit cfg "henrik" "display-fit";
-        xwayland-scale-kept = (hm cfg "henrik").home.activation ? display-fit-xwayland-scale;
+        plasma-manager = (hm cfg "tester").programs.plasma.enable;
+        konsole-files = hasFile (hasInfix "konsole") cfg "tester";
+        display-fit = userUnit cfg "tester" "display-fit";
+        xwayland-scale-kept = (hm cfg "tester").home.activation ? display-fit-xwayland-scale;
         proton-low-latency = cfg.environment.sessionVariables ? PROTON_DXVK_LOWLATENCY;
         no-bluetooth = !cfg.hardware.bluetooth.enable;
-        steam-autostart = autostart cfg "henrik" "steam";
-        thunderbird-autostart = autostart cfg "henrik" "thunderbird";
+        steam-autostart = autostart cfg "tester" "steam";
+        thunderbird-autostart = autostart cfg "tester" "thunderbird";
         gaming-32bit = cfg.hardware.graphics.enable32Bit;
         lact = cfg.services.lact.enable;
         amd-audio-off = elem "amdgpu.audio=0" cfg.boot.kernelParams;
@@ -64,26 +74,26 @@ let
         no-plasma6 = !cfg.services.desktopManager.plasma6.enable;
         no-lightdm = !cfg.services.xserver.displayManager.lightdm.enable;
         no-system76-scheduler = !cfg.services.system76-scheduler.enable;
-        no-plasma-manager = !(hm cfg "henrik").programs.plasma.enable;
-        no-konsole-files = !hasFile (hasInfix "konsole") cfg "henrik";
-        no-display-fit = !userUnit cfg "henrik" "display-fit";
+        no-plasma-manager = !(hm cfg "tester").programs.plasma.enable;
+        no-konsole-files = !hasFile (hasInfix "konsole") cfg "tester";
+        no-display-fit = !userUnit cfg "tester" "display-fit";
         power-profiles = cfg.services.power-profiles-daemon.enable;
         upower = cfg.services.upower.enable;
         fwupd = cfg.services.fwupd.enable;
         gameboost-desktop = (cfg.systemd.services.gameboost.environment.GAMEBOOST_DESKTOP or "") == "cosmic";
-        steam-autostart = autostart cfg "henrik" "steam";
+        steam-autostart = autostart cfg "tester" "steam";
         no-bluetooth = !cfg.hardware.bluetooth.enable;
         no-system76-power = !cfg.hardware.system76.power-daemon.enable;
       };
     };
 
     no-bundles = {
-      modules = [ desktopAmd { dotfiles.users.henrik.bundles = mkForce [ ]; } ];
+      modules = [ (amdWith { tester = tester // { bundles = [ ]; }; }) ];
       checks = cfg: {
         no-features = !any (f: f.enable) (attrValues cfg.dotfiles.features);
-        no-steam = !hasPkg "steam" (hm cfg "henrik").home.packages;
-        no-thunderbird = !(hm cfg "henrik").programs.thunderbird.enable;
-        no-autostart = !any (k: autostart cfg "henrik" k) [ "steam" "discord" "thunderbird" ];
+        no-steam = !hasPkg "steam" (hm cfg "tester").home.packages;
+        no-thunderbird = !(hm cfg "tester").programs.thunderbird.enable;
+        no-autostart = !any (k: autostart cfg "tester" k) [ "steam" "discord" "thunderbird" ];
         no-32bit-alsa = !cfg.services.pipewire.alsa.support32Bit;
         no-ntsync = !elem "ntsync" cfg.boot.kernelModules;
         no-proton-env = !any (lib.hasPrefix "PROTON_") (attrNames cfg.environment.sessionVariables);
@@ -95,24 +105,24 @@ let
 
     second-user = {
       modules = [
-        desktopAmd
-        {
-          dotfiles.users.alice = {
+        (amdWith {
+          inherit tester;
+          alice = {
             initialPassword = "changeme";
             git = { name = "Alice"; email = "alice@example.org"; };
             bundles = [ "media" ];
           };
-        }
+        })
       ];
       checks = cfg: {
         account = cfg.users.users.alice.isNormalUser;
         home-manager = cfg.home-manager.users ? alice;
         exec-condition = cfg.systemd.services ? "home-manager-alice";
         git-own = (hm cfg "alice").programs.git.settings.user.email or (hm cfg "alice").programs.git.userEmail or null == "alice@example.org";
-        git-henrik-unchanged = (hm cfg "henrik").programs.git.settings.user.name or (hm cfg "henrik").programs.git.userName or null == "HenrikDK2";
+        git-tester-unchanged = (hm cfg "tester").programs.git.settings.user.name or (hm cfg "tester").programs.git.userName or null == "Tester";
         alice-no-steam = !autostart cfg "alice" "steam";
         alice-no-thunderbird = !(hm cfg "alice").programs.thunderbird.enable;
-        henrik-steam = autostart cfg "henrik" "steam";
+        tester-steam = autostart cfg "tester" "steam";
         gaming-still-on = cfg.dotfiles.features.gaming.enable;
       };
     };
@@ -122,9 +132,18 @@ let
       checks = cfg: {
         driver = elem "nvidia" cfg.services.xserver.videoDrivers;
         msi = elem "nvidia.NVreg_EnableMSI=1" cfg.boot.kernelParams;
+        open-module = cfg.hardware.nvidia.open == true;
         no-amd = !elem "amdgpu.msi=1" cfg.boot.kernelParams;
         lact = cfg.services.lact.enable;
-        ac-only-autostart = hasFile (hasInfix "ac.conf") cfg "henrik";
+        ac-only-autostart = hasFile (hasInfix "ac.conf") cfg "tester";
+      };
+    };
+
+    nvidia-legacy = {
+      modules = [ (machine [ "nvidia" ] "desktop") { dotfiles.hardware.nvidiaLegacy = true; } ];
+      checks = cfg: {
+        closed-module = cfg.hardware.nvidia.open == false;
+        legacy-driver = lib.hasPrefix "580." cfg.hardware.nvidia.package.version;
       };
     };
 
@@ -161,12 +180,30 @@ let
 
   selected = if cases == null then all else lib.getAttrs cases all;
 
+  # flakeDir only accepts a checkout of this flake (lib findCheckout).
+  helpers = import ../lib { inherit lib; };
+  repo = toString ./..;
+  find = candidates: helpers.findCheckout {
+    flakeNix = ./../flake.nix;
+    inherit candidates;
+    fallback = "fallback";
+  };
+  checkout = {
+    finds-this-checkout = find [ repo ] == repo;
+    skips-missing-and-empty = find [ "" "/nonexistent" repo ] == repo;
+    skips-other-flake = find [ (toString flake.inputs.nixpkgs.outPath) repo ] == repo;
+    falls-back = find [ "/tmp" ] == "fallback";
+  };
+
   # A misspelt bundle must stop the build, not be ignored.
   # (The list is lazy: deepSeq forces the elements, where the check happens.)
   typo = let
-    bundles = (eval [ desktopAmd { dotfiles.users.henrik.bundles = mkForce [ "gamng" ]; } ])
-      .dotfiles.users.henrik.bundles;
+    bundles = (eval [ (amdWith { tester = tester // { bundles = [ "gamng" ]; }; }) ])
+      .dotfiles.users.tester.bundles;
   in (builtins.tryEval (builtins.deepSeq bundles bundles)).success;
 in
 lib.mapAttrs run selected
-// lib.optionalAttrs (cases == null) { misspelt-bundle.rejected = !typo; }
+// lib.optionalAttrs (cases == null) {
+  misspelt-bundle.rejected = !typo;
+  flake-checkout.failed = attrNames (lib.filterAttrs (_: ok: !ok) checkout);
+}

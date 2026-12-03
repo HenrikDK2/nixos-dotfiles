@@ -62,7 +62,7 @@ At build time (builds run with `--impure`):
 
 - **Laptop or desktop**: a battery under `/sys/class/power_supply` means a laptop (GameBoost and the autostart apps then take battery power into account).
 - **GPU vendor**: from the kernel driver that has a GPU bound (amdgpu/radeon, nvidia/nouveau, i915/xe). Hybrid laptops get both.
-- **Flake location**: the directory the rebuild runs from, else `~/nixos` of the first user (alphabetically). Auto-update and `nix-switch` use it.
+- **Flake location**: the checkout the rebuild runs from; else the one the running system was built from, so `nix-switch` works from any directory; else `~/nixos` of the user running sudo or of a listed user. Only a checkout of this repository counts (same `flake.nix`). Auto-update and `nix-switch` use it.
 
 At login:
 
@@ -73,7 +73,10 @@ If a detected value is wrong, pin it in `settings.nix`:
 ```nix
 hardware.gpu = [ "amd" ];             # "amd", "nvidia" and/or "intel"
 hardware.formFactor = "laptop";       # or "desktop"
+hardware.nvidiaLegacy = true;         # NVIDIA GTX 900/1000 series or Titan V
 ```
+
+NVIDIA cards get the current driver with its open kernel module (GTX 16xx/RTX 20xx and newer). Older ones need `hardware.nvidiaLegacy`, which can't be detected.
 
 ### Switching desktop
 
@@ -127,7 +130,7 @@ python3 tests/diff.py /tmp/before.json /tmp/after.json
 
 No output means nothing changed. A changed `/toplevel`, `/etc/profiles/per-user/*` or `/home/*/files` on its own comes from package order and is fine when the sorted package lists match. The GPU and form factor are pinned (AMD desktop), so the result is the same on any machine.
 
-`tests/matrix.nix` evaluates the configuration under other settings (COSMIC, a user without bundles, a second user, laptop with NVIDIA, Intel, no GPU, a misspelt bundle) and lists, per case, the checks that failed:
+`tests/matrix.nix` evaluates the configuration under other settings (COSMIC, a user without bundles, a second user, laptop with NVIDIA, older NVIDIA, Intel, no GPU, a misspelt bundle, flake location) and lists, per case, the checks that failed:
 
 ```bash
 nix eval --impure --json --expr 'import ./tests/matrix.nix { }'

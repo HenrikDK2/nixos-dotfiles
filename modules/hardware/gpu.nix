@@ -50,13 +50,17 @@ in
         "/var/run/cdi"
       ];
 
+      # The open kernel module for GTX 16xx/RTX 20xx and newer (required for
+      # RTX 50xx); older cards need the 580 legacy driver, closed module
+      # (dotfiles.hardware.nvidiaLegacy, pinned in settings.nix).
       hardware.nvidia = {
         modesetting.enable = true;
         powerManagement.enable = false;
         powerManagement.finegrained = false;
-        open = false;
+        open = !config.dotfiles.hardware.nvidiaLegacy;
         nvidiaSettings = true;
-        package = config.boot.kernelPackages.nvidiaPackages.stable;
+        package = with config.boot.kernelPackages.nvidiaPackages;
+          if config.dotfiles.hardware.nvidiaLegacy then legacy_580 else stable;
       };
     })
 

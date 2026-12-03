@@ -75,7 +75,20 @@ let
 
   # USB IDs of the keyboards and mice set up by name.
   peripherals = import ./peripherals.nix;
+
+  # The first of `candidates` (directories) that is a checkout of this flake,
+  # i.e. holds the same flake.nix as `flakeNix`, else `fallback`. Another
+  # flake's directory, an empty string or a missing path never matches.
+  findCheckout = { flakeNix, candidates, fallback }:
+    if lib.inPureEvalMode then fallback
+    else
+      lib.findFirst
+        (dir: dir != ""
+          && builtins.pathExists (dir + "/flake.nix")
+          && builtins.readFile (dir + "/flake.nix") == builtins.readFile flakeNix)
+        fallback
+        candidates;
 in
 {
-  inherit importModules hasBattery isLaptop gpu peripherals;
+  inherit importModules hasBattery isLaptop gpu peripherals findCheckout;
 }

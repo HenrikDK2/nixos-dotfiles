@@ -537,6 +537,13 @@ trim_plasma() {
 # the CPU is contended.
 COMPOSITOR_NICE=-15
 
+# nixpkgs wraps cosmic-comp (makeBinaryWrapper), so the running compositor is
+# bin/.cosmic-comp-wrapped and its comm, cut to 15 characters, is
+# .cosmic-comp-wr. exit.sh matches the same two names.
+is_cosmic_comp() {
+    case $1 in cosmic-comp | .cosmic-comp-wr) return 0 ;; *) return 1 ;; esac
+}
+
 # trim_cosmic UID: renice UID's cosmic-comp to COMPOSITOR_NICE, every thread
 # (nice is per thread), recording each process's previous nice value first
 # so exit.sh can put it back. One already at or above COMPOSITOR_NICE is left
@@ -546,7 +553,7 @@ trim_cosmic() {
     local -a f
     for c in /proc/[0-9]*/comm; do
         IFS= read -r name < "$c" || continue
-        [[ $name == cosmic-comp ]] || continue
+        is_cosmic_comp "$name" || continue
         pid=${c#/proc/}
         pid=${pid%/comm}
         # The greeter runs its own cosmic-comp as cosmic-greeter.

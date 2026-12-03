@@ -109,6 +109,20 @@ in
           (amdgpu/radeon, nvidia/nouveau, i915/xe). Hybrid laptops list both.
         '';
       };
+
+      nvidiaLegacy = mkOption {
+        type = types.bool;
+        default = false;
+        internal = true;
+        description = ''
+          NVIDIA GTX 900/1000 series or Titan V (Maxwell, Pascal, Volta): the
+          580 legacy driver with its closed kernel module. The current driver
+          no longer supports them; newer cards (GTX 16xx/RTX 20xx and later)
+          use its open kernel module, which RTX 50xx requires. Can't be
+          detected (Nix can't read the PCI device ID), so pin it in
+          settings.nix for such a card.
+        '';
+      };
     };
 
     features = lib.genAttrs bundles (name: {
@@ -123,15 +137,34 @@ in
 
     flakeDir = mkOption {
       type = types.str;
+      # The first that is a checkout of this flake (same flake.nix): the
+      # directory the rebuild runs from; the running system's flakeDir
+      # (/etc/dotfiles/flake-dir), so a rebuild from anywhere keeps it; ~/nixos
+      # (the README clone path) of the sudo user, then of each user. Another
+      # flake's directory never matches.
       default =
-        let pwd = builtins.getEnv "PWD"; in
-        if pwd != "" && builtins.pathExists (pwd + "/flake.nix") then pwd
-        else "/home/${lib.head (lib.attrNames cfg.users ++ [ "root" ])}/nixos";
-      defaultText = lib.literalMD "the directory the rebuild runs from, else `~/nixos` of the first user";
+        let
+          previous = "/etc/dotfiles/flake-dir";
+          users = lib.attrNames cfg.users;
+        in
+        helpers.findCheckout {
+          flakeNix = ../flake.nix;
+          candidates =
+            [ (builtins.getEnv "PWD") ]
+            ++ lib.optional (!lib.inPureEvalMode && builtins.pathExists previous)
+              (lib.trim (builtins.readFile previous))
+            ++ map (u: "/home/${u}/nixos")
+              (lib.optional (builtins.getEnv "SUDO_USER" != "") (builtins.getEnv "SUDO_USER") ++ users);
+          fallback = "/home/${lib.head (users ++ [ "root" ])}/nixos";
+        };
+      defaultText = lib.literalMD "the checkout the rebuild runs from, else the running system's, else `~/nixos` of the sudo user or a listed user";
       internal = true;
       description = "Where the flake checkout lives (used by auto-update and the nix-switch alias).";
     };
   };
+
+  # Read back by the flakeDir default at the next rebuild.
+  config.environment.etc."dotfiles/flake-dir".text = cfg.flakeDir;
 
   config.warnings = lib.optional (cfg.hardware.gpu == [ ]) ''
     dotfiles: no GPU driver was detected at build time, so no vendor-specific

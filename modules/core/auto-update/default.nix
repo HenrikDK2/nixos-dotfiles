@@ -65,9 +65,9 @@ in
       ExecCondition = lib.getExe upgradeGate;
       Restart = "on-failure";
       RestartSec = "1h";
-      # Keeps PWD == flakeDir when the service evaluates the config, so
-      # dotfiles.flakeDir (detected from $PWD) stays the same path in the
-      # upgraded system.
+      # Runs in the checkout. dotfiles.flakeDir also falls back to the running
+      # system's value (/etc/dotfiles/flake-dir), so it stays the same path
+      # in the upgraded system either way.
       WorkingDirectory = flakeDir;
     };
 

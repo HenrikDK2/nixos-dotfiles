@@ -208,7 +208,9 @@ restore_desktop() {
                 effect) ((plasma)) && as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$name" ;;
                 kded) ((plasma)) && as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadModule s "$name" ;;
                 nice)
-                    IFS= read -r t < "/proc/$name/comm" && [[ $t == cosmic-comp ]] || continue
+                    # The wrapped binary's comm (see is_cosmic_comp in start.sh).
+                    IFS= read -r t < "/proc/$name/comm" || continue
+                    case $t in cosmic-comp | .cosmic-comp-wr) ;; *) continue ;; esac
                     tids=()
                     for t in /proc/"$name"/task/*; do tids+=("${t##*/}"); done
                     renice -n "$value" -p "${tids[@]}" ;;
