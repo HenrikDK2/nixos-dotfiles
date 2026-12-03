@@ -4,8 +4,9 @@
  *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -1     one scan, print matches
  *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -n     validate patterns, exit
  *   gameboostd -m GAME_ERE [-x EXCLUDE_ERE] -t     classify stdin lines
- *   gameboostd -R PROGRAM [ARG...]                 run PROGRAM at normal
- *                                                  priority (ExecStopPost)
+ *   gameboostd -R PROGRAM [ARG...]                 ExecStopPost: run PROGRAM
+ *                                                  (exit.sh) unless the daemon
+ *                                                  stopped cleanly
  *
  * Instead of reading every /proc/PID/cmdline on a timer, it subscribes to the
  * kernel's exec events (netlink proc connector) and only looks at processes
@@ -754,10 +755,14 @@ static struct {
 static int nhooks;
 
 /* Process groups of start.sh runs of this game mode: their background jobs
- * (freeze, reclaim, desktop trims, pageout) can outlive start.sh itself. */
+ * (freeze, reclaim, desktop trims, pageout) can outlive start.sh itself.
+ * A leader that ended is left a zombie (seen with WNOWAIT) until the groups
+ * are stopped, so its PID, the group's number, can't be reused by an
+ * unrelated process group in the meantime. */
 #define GROUPS_MAX 8
 static pid_t start_groups[GROUPS_MAX];
-static int ngroups;
+static int ngroups, npinned;
+static unsigned char pinned[GROUPS_MAX]; /* leader ended, not yet reaped */
 
 static time_t mode_since;
 static long cur_appid;
@@ -773,6 +778,24 @@ static void reset_priority(void) {
   sched_setscheduler(0, SCHED_OTHER, &sp);
   setpriority(PRIO_PROCESS, 0, 0);
   syscall(SYS_ioprio_set, 1 /* WHO_PROCESS */, 0, (2 << 13) | 4 /* BE 4 */);
+}
+
+static void drop_group(int g) {
+  if (pinned[g]) {
+    waitpid(start_groups[g], NULL, WNOHANG);
+    --npinned;
+  }
+  --ngroups;
+  memmove(start_groups + g, start_groups + g + 1,
+          (size_t)(ngroups - g) * sizeof *start_groups);
+  memmove(pinned + g, pinned + g + 1, (size_t)(ngroups - g));
+}
+
+static int group_of(pid_t pid) {
+  for (int g = 0; g < ngroups; ++g)
+    if (start_groups[g] == pid)
+      return g;
+  return -1;
 }
 
 static int has_hook(int kind) {
@@ -822,7 +845,8 @@ static pid_t spawn(int kind, char *const argv[]) {
   ++nhooks;
   if (is_start_kind(kind)) {
     if (ngroups == GROUPS_MAX) /* oldest first: its jobs check the flag */
-      memmove(start_groups, start_groups + 1, --ngroups * sizeof *start_groups);
+      drop_group(0);
+    pinned[ngroups] = 0;
     start_groups[ngroups++] = pid;
   }
   return pid;
@@ -884,11 +908,35 @@ static int on_reaped(pid_t pid, int st) {
   return kind == H_EXIT;
 }
 
+/* Reap the hooks that ended, each by PID: a start group's leader stays a
+ * zombie (see start_groups). Other children (inherited across exec) are
+ * reaped as a whole only while no zombie is pinned, which waitpid(-1) would
+ * take too. */
 static void reap(void) {
-  pid_t p;
-  int st, exited = 0;
-  while ((p = waitpid(-1, &st, WNOHANG)) > 0)
-    exited |= on_reaped(p, st);
+  int exited = 0;
+  for (int i = 0; i < nhooks;) {
+    pid_t pid = hooks[i].pid;
+    int g = group_of(pid);
+    siginfo_t si = {0};
+    if (waitid(P_PID, (id_t)pid, &si, WEXITED | WNOHANG | (g >= 0 ? WNOWAIT : 0)) ||
+        si.si_pid != pid) {
+      ++i;
+      continue;
+    }
+    if (g >= 0) {
+      pinned[g] = 1;
+      ++npinned;
+    }
+    int st = si.si_code == CLD_EXITED ? (si.si_status & 0xff) << 8
+                                       : (si.si_status & 0x7f);
+    exited |= on_reaped(pid, st); /* removes hooks[i] */
+  }
+  if (!npinned) {
+    pid_t p;
+    int st;
+    while ((p = waitpid(-1, &st, WNOHANG)) > 0)
+      ;
+  }
   if (exited)
     exit_done();
 }
@@ -930,11 +978,13 @@ static void check_hook_deadlines(void) {
   }
 }
 
-/* Stop the leaders of running start.sh runs (rebase: their follow-ups are
- * for the old processes). Their background jobs go on. */
+/* Stop the leader of a running start.sh --rebase (another rebase: its
+ * follow-ups are for the old processes). Their background jobs go on. The
+ * first start.sh and a --resume are left to finish: they apply the system
+ * settings, which a rebase doesn't. */
 static void stop_start_leaders(void) {
   for (int i = 0; i < nhooks; ++i)
-    if (is_start_kind(hooks[i].kind)) {
+    if (hooks[i].kind == H_REBASE) {
       hooks[i].quiet = 1;
       kill(hooks[i].pid, SIGTERM);
     }
@@ -946,7 +996,8 @@ static void stop_start_leaders(void) {
 static void stop_start_groups(void) {
   for (int g = 0; g < ngroups; ++g)
     kill(-start_groups[g], SIGTERM);
-  ngroups = 0;
+  while (ngroups)
+    drop_group(ngroups - 1); /* each leader reaped (or no longer pinned) */
 
   int sig = SIGTERM;
   int64_t until = now_ms() + STOP_WAIT_MS;
@@ -1072,6 +1123,8 @@ static void leave_game_mode(void) {
 static void exit_done(void) {
   unlink(flag_file); /* backstop: exit.sh removes it itself */
   state = IDLE;
+  if (!stopping)
+    logmsg("Back in normal mode");
   if (want_enter) { /* a game was seen meanwhile: look again now */
     want_enter = 0;
     need_scan = 1;
@@ -1314,13 +1367,13 @@ static void unsubscribe(void) {
 static void scan_and_maybe_enter(void) {
   static struct found f;
   need_scan = 0;
+  full_scan(&f, 0);
+  if (!f.n)
+    return;
   if (state == EXITING) { /* entered once exit.sh is done */
     want_enter = 1;
     return;
   }
-  full_scan(&f, 0);
-  if (!f.n)
-    return;
   if (state == GRACE)
     resume_game(&f, "Game back within the grace period");
   else
@@ -1393,6 +1446,10 @@ static void drain_signals(void) {
 /* Leave game mode if needed, and wait for exit.sh within its deadline
  * (TimeoutStopSec leaves room for the kill escalation). */
 static int shutdown_daemon(void) {
+  /* Normal priority while stopping: the steps below are bounded by
+   * TimeoutStopSec=, and SCHED_IDLE can wake up late under game load. */
+  sched_setscheduler(0, SCHED_OTHER, &(struct sched_param){0});
+  setpriority(PRIO_PROCESS, 0, 0);
   logmsg("Stopping: %lu exec events, %lu renames, %lu checks, "
          "%lu full scans, %lu storm periods",
          stat_events, stat_renames, stat_checks, stat_scans, stat_storms);
@@ -1495,18 +1552,59 @@ static int classify(const char *game_pat, const char *excl_pat,
   return rc;
 }
 
+/* -R: the unit's ExecStopPost. A daemon that exited 0 ran exit.sh itself
+ * (and what that run left is restored at the next start), so nothing is
+ * done. After a crash or a kill, PROGRAM runs like a hook: in a process group
+ * of its own, at normal priority (the unit's SCHED_IDLE, nice 19 and idle I/O
+ * reach ExecStopPost too), and with exit.sh's deadline, then SIGTERM and
+ * SIGKILL; systemd's TimeoutStopSec= starts over for ExecStopPost. */
+static int stop_post(char *const argv[]) {
+  const char *res = getenv("SERVICE_RESULT"), *code = getenv("EXIT_CODE"),
+             *st = getenv("EXIT_STATUS");
+  if (res && code && st && !strcmp(res, "success") &&
+      !strcmp(code, "exited") && !strcmp(st, "0"))
+    return 0;
+
+  pid_t pid = fork();
+  if (pid < 0)
+    return 1;
+  if (pid == 0) {
+    setpgid(0, 0);
+    reset_priority();
+    execv(argv[0], argv);
+    fprintf(stderr, "gameboostd: %s: %s\n", argv[0], strerror(errno));
+    _exit(127);
+  }
+  setpgid(pid, pid);
+  int64_t start = now_ms(), deadline = start + hook_ms[H_EXIT];
+  for (int stage = 0;;) {
+    int wst;
+    pid_t r = waitpid(pid, &wst, WNOHANG);
+    if (r == pid)
+      return WIFEXITED(wst) ? WEXITSTATUS(wst) : 1;
+    if (r < 0)
+      return 1;
+    if (now_ms() >= deadline) {
+      if (stage == 2) {
+        fprintf(stderr, "gameboostd: %s does not end after SIGKILL\n", argv[0]);
+        return 1;
+      }
+      fprintf(stderr, "gameboostd: %s still running: %s\n", argv[0],
+              stage ? "SIGKILL" : "SIGTERM");
+      kill(-pid, stage ? SIGKILL : SIGTERM);
+      ++stage;
+      deadline = now_ms() + HOOK_KILL_MS;
+    }
+    nanosleep(&(struct timespec){0, 50 * 1000000}, NULL);
+  }
+}
+
 int main(int argc, char **argv) {
   const char *game_pat = NULL, *excl_pat = NULL, *rexcl_pat = NULL;
   int check_only = 0, once = 0, test = 0;
 
-  /* The unit's priority (SCHED_IDLE, nice 19, idle I/O) reaches its
-   * ExecStopPost too: give exit.sh the same reset as a hook gets. */
-  if (argc >= 3 && !strcmp(argv[1], "-R")) {
-    reset_priority();
-    execv(argv[2], argv + 2);
-    fprintf(stderr, "gameboostd: %s: %s\n", argv[2], strerror(errno));
-    return 127;
-  }
+  if (argc >= 3 && !strcmp(argv[1], "-R"))
+    return stop_post(argv + 2);
 
   for (int i = 1; i < argc; ++i) {
     if (!strcmp(argv[i], "-n"))
@@ -1636,7 +1734,7 @@ int main(int argc, char **argv) {
     int64_t hd = hook_deadline();
     if (hd < wake)
       wake = hd;
-    if (need_scan)
+    if (need_scan && !storm_until) /* a storm ends with a scan anyway */
       wake = now;
 
     int timeout = wake == INT64_MAX ? -1

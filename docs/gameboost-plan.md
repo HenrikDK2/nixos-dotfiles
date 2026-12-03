@@ -928,3 +928,22 @@ The owner asked for these to be settled without them. Each is settled by a test 
 9. **Resume:** settings are re-applied unconditionally after resume. The writes are idempotent and the first-original rule keeps the records right, so it does not matter which values survive S3.
 10. **Raw cgroup writes vs. daemon-reload:** systemd re-realizes the cgroup attributes of loaded units on `daemon-reload` (including after `nixos-rebuild switch` and Home Manager activation), which can reset a raw `cpu.idle`/`cpu.weight` write. P4.2 therefore uses runtime unit properties (`set-property --runtime`). The raw write stays only as the fallback when the user manager is unreachable.
 11. **LACT:** detected automatically (implemented in P0.6). When `lactd.service` is active and `/etc/lact/config.yaml` has `auto_switch_profiles: true` (a field of LACT's `Config`), start.sh leaves the GPU power profile to LACT. `power/control` is still set.
+
+---
+
+## 9. Implementation notes
+
+What was built differs from the plan above in these places. Each was settled while implementing or by the adversarial review of that phase.
+
+### Phase 1
+
+- **Record format v1 has no header.** Each line is detected by its form instead: `FILE<TAB>ORIGINAL<TAB>APPLIED`, or an older `FILE=VALUE`, which is restored unconditionally. A file can hold both forms after an upgrade during a game, and tabs never occur in sysfs paths or values.
+- **The desktop record has no kind header.** It stays `UID GID` plus `effect|kded|nice NAME VALUE` lines. `restore_desktop` waits at most 5 s for the lock (`flock -w 5`). If it can't get the lock, it keeps the record for the next run instead of blocking exit.sh's deadline.
+- **Deadlines:** start.sh 120 s (it stays for its follow-ups), `--rebase` 120 s, `--resume` 30 s, exit.sh 8 s, notify.sh 5 s. Each is followed by SIGTERM to the hook's group, then SIGKILL 2 s later. While stopping, the daemon raises itself to normal priority, so SCHED_IDLE wake-up delays under game load don't stretch the stop.
+- **A rebase stops only an earlier rebase.** The first start.sh and a `--resume` finish their system phase, which a rebase does not repeat. (Review: a launcher that exited during start.sh left the system settings unapplied for the whole session.)
+- **Start groups are pinned.** A start.sh leader that ended stays a zombie (it is detected with `waitid(WNOWAIT)`) until game mode ends, so its process-group number can't be reused and signalled by mistake.
+- **ExecStopPost (`gameboostd -R exit.sh`) does nothing after a clean stop:** the daemon already ran exit.sh, and anything left is restored at the next start (`Restoring settings left by an earlier run`). After a crash or kill it runs exit.sh with exit.sh's deadline, in a process group of its own. systemd starts `TimeoutStopSec=` over for ExecStopPost, so an unbounded second run could double the stop time.
+- **The render marker** is `TID STARTTIME`. exit.sh resets that thread to the default slice (if it still runs) before removing the marker. A restart during the game then never leaves two short-slice threads.
+- **Wine prefixes** in the lingering-process cleanup are compared by the directory's device and inode, not by the `WINEPREFIX` string. A process without `WINEPREFIX` that looks like Wine counts as `$HOME/.wine`.
+- **Storm mode during EXITING:** a pending rescan no longer forces an immediate wake-up while storm mode is on (it was a busy loop of up to 20 s), and EXITING defers entry only after a scan actually found a game.
+- **The VM test** waits for udev to settle first: without KVM, drivers bind minutes into the boot and set `power/control` back to `auto` mid-game, which exit.sh then rightly leaves alone.

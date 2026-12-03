@@ -110,6 +110,9 @@ pkgs.testers.runNixOSTest {
         )
 
     machine.wait_for_unit("multi-user.target")
+    # Drivers still binding (slow without KVM) set power/control back to
+    # auto mid-game, which exit.sh then rightly leaves alone ("left 1").
+    machine.succeed("udevadm settle --timeout=600")
     machine.wait_for_unit("gameboost.service")
     machine.wait_for_unit("user@1000.service")
     machine.wait_for_unit("background-work.service")
@@ -140,8 +143,12 @@ pkgs.testers.runNixOSTest {
 
     with subtest("a resume signal re-applies and doesn't stop the daemon"):
         main_pid = machine.succeed("systemctl show -p MainPID --value gameboost").strip()
+        applied = journal_count("applied [0-9]*, failed 0")
         machine.succeed("systemctl start gameboost-resume.service")
         machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'Back from suspend'")
+        # start.sh --resume ran and applied the settings again.
+        wait_more("applied [0-9]*, failed 0", applied)
+        machine.fail("journalctl -u gameboost -o cat | grep -E 'start[.]sh --resume (exited|killed)'")
         machine.succeed("systemctl kill -s HUP --kill-whom=main gameboost")
         machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'SIGHUP ignored'")
         time.sleep(1)
@@ -184,11 +191,15 @@ pkgs.testers.runNixOSTest {
         # Held past the grace period, into exit.sh's restore_desktop.
         hold_desktop_lock(13)
         wait_more("Leaving game mode", exits)
+        # exit.sh removed the flag and now waits for the desktop lock.
+        machine.wait_until_fails("test -f /run/gameboost/running.flag", timeout=60)
+        detected = journal_count("Detected game process")
         run_game()
-        machine.wait_until_succeeds("test -f /run/gameboost/running.flag", timeout=60)
+        wait_more("Detected game process", detected, timeout=60)
         journal = machine.succeed("journalctl -u gameboost -o cat")
         last = journal[journal.rindex("Leaving game mode"):]
-        assert last.index("restored ") < last.index("Detected game process"), last
+        # Entered only once exit.sh was done.
+        assert last.index("Back in normal mode") < last.index("Detected game process"), last
         wait_game_mode()
         machine.fail("test -e /run/gameboost/desktop")
 
@@ -220,7 +231,9 @@ pkgs.testers.runNixOSTest {
         pid = game_pid()
         machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
 
-    with subtest("stopping is bounded even when exit.sh hangs"):
+    with subtest("stopping during a game is bounded"):
+        # exit.sh waits for the desktop lock (bounded), and ExecStopPost
+        # doesn't run it again after a clean stop.
         hold_desktop_lock(60)
         start = time.monotonic()
         machine.succeed("systemctl stop gameboost.service")
@@ -229,5 +242,18 @@ pkgs.testers.runNixOSTest {
         machine.succeed("systemctl is-active cups.socket")
         machine.fail("test -e /run/gameboost/running.flag")
         machine.succeed(f"kill {game_pid()}")
+        machine.succeed("pkill -f 'flock /run/gameboost/desktop.lock' || true")
+
+    with subtest("settings left by an earlier run are restored at start"):
+        machine.succeed(
+            "rm -f /run/gameboost/desktop; echo applied > /tmp/gb-recovery; "
+            "printf '/tmp/gb-recovery\\toriginal\\tapplied\\n' > /run/gameboost/state"
+        )
+        machine.succeed("systemctl start gameboost.service")
+        machine.wait_until_succeeds(
+            "journalctl -u gameboost -o cat | grep -q 'Restoring settings left by an earlier run'"
+        )
+        machine.wait_until_fails("test -e /run/gameboost/state", timeout=60)
+        machine.succeed("grep -qx original /tmp/gb-recovery")
   '';
 }

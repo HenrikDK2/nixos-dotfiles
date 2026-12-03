@@ -83,12 +83,29 @@ restore_state() {
 
 # Wine leftovers of the game: a prefix whose processes are all its own
 # infrastructure (wineserver, services.exe, winedevice.exe, ...) once the
-# game is gone. Another game or app in the same prefix keeps it all alive, and
-# a prefix is known only from WINEPREFIX in a process's environment.
+# game is gone. Another game or app in the same prefix keeps it all alive. A
+# prefix is known from WINEPREFIX in a process's environment ($HOME/.wine
+# without one, for a Wine process), and compared by the directory's identity:
+# wineserver is shared per directory, whatever spelling (a trailing "/", a
+# symlink) each process got.
 WINE_INFRA=' wineserver services.exe winedevice.exe plugplay.exe explorer.exe rpcss.exe svchost.exe tabtip.exe conhost.exe '
 
+# prefix_key DIR: REPLY = DIR's device:inode, or DIR without trailing slashes
+# if it can't be read.
+declare -A PREFIX_KEYS=()
+prefix_key() {
+    local d=$1
+    if [[ -z ${PREFIX_KEYS[$1]+x} ]]; then
+        if ! PREFIX_KEYS[$1]=$(stat -L -c %d:%i -- "$1" 2>/dev/null); then
+            while [[ $d == ?*/ ]]; do d=${d%/}; done
+            PREFIX_KEYS[$1]=$d
+        fi
+    fi
+    REPLY=${PREFIX_KEYS[$1]}
+}
+
 cleanup_lingering() {
-    local d pid comm uid line pfx ppid pcomm head rest kill=()
+    local d pid comm uid line pfx home ppid pcomm head rest kill=()
     local -A busy=() infra=()
 
     sleep 3   # the normal teardown first
@@ -106,15 +123,22 @@ cleanup_lingering() {
             [[ $pcomm == gamescope* ]] || kill+=("$pid")
             continue
         fi
-        pfx=''
+        pfx='' home=''
         while IFS= read -r -d '' line; do
-            [[ $line == WINEPREFIX=* ]] && { pfx=${line#WINEPREFIX=}; break; }
+            case $line in
+                WINEPREFIX=?*) pfx=${line#WINEPREFIX=}; break ;;
+                HOME=?*) home=${line#HOME=} ;;
+            esac
         done < "$d/environ"
-        [[ -n $pfx ]] || continue
+        if [[ -z $pfx ]]; then
+            [[ -n $home && ($comm == *.exe || $WINE_INFRA == *" $comm "*) ]] || continue
+            pfx=$home/.wine
+        fi
+        prefix_key "$pfx"
         if [[ $WINE_INFRA == *" $comm "* ]]; then
-            infra[$pfx]+=" $pid"
+            infra[$REPLY]+=" $pid"
         else
-            busy[$pfx]=1
+            busy[$REPLY]=1
         fi
     done 2>/dev/null
 
@@ -129,6 +153,25 @@ cleanup_lingering() {
     kill -TERM "${kill[@]}" 2>/dev/null
     sleep 2
     kill -KILL "${kill[@]}" 2>/dev/null
+    return 0
+}
+
+# The render thread start.sh gave a short slice, if it still runs (GameBoost
+# stopped or restarted mid-game): back to the default slice, so a pick after
+# the restart doesn't leave two such threads. The marker is "TID STARTTIME".
+reset_render_thread() {
+    local tid start line head rest
+    local -a f
+    read -r tid start _ 2>/dev/null < "$RENDER" || return 0
+    [[ $tid =~ ^[0-9]+$ ]] || return 0
+    read -r line 2>/dev/null < "/proc/$tid/stat" || return 0
+    head=${line%") "*} rest=${line#"$head") }
+    set -f
+    # shellcheck disable=SC2206 # word splitting is the point
+    f=($rest)
+    set +f
+    [[ ${f[19]-} == "$start" ]] || return 0   # the PID was reused
+    chrt -o -T 0 -p 0 "$tid" >/dev/null 2>&1
     return 0
 }
 
@@ -207,6 +250,7 @@ main() {
     systemctl stop --no-block gameboost-hold.service gameboost-pmqos.service 2>/dev/null
 
     restore_state
+    reset_render_thread
     rm -f "$STATE" "$RENDER"
     echo "gameboost: restored $RESTORED, left $LEFT, failed $FAILED"
 
