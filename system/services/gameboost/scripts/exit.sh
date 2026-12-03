@@ -142,14 +142,19 @@ restore_sata_power_management() {
 }
 
 restore_nvme_power_management() {
-    local nvme_dev
+    local f def
 
-    restore_saved '/sys/block/nvme*' && return
+    # /sys/block/nvme*: entries saved by an older start.sh.
+    restore_saved '@(/sys/class/nvme/*|/sys/block/nvme*)' && return
 
-    for nvme_dev in /sys/block/nvme*/device; do
-        [ -d "$nvme_dev/power" ] || continue
-        echo 1000 > "$nvme_dev/power/autosuspend_delay_ms" 2>/dev/null
-        echo auto > "$nvme_dev/power/control" 2>/dev/null
+    # Fallback without state file: the boot-time tolerance, which turns APST
+    # back on.
+    read -r def 2>/dev/null < /sys/module/nvme_core/parameters/default_ps_max_latency_us || return 0
+    [[ $def == +([0-9]) ]] || return 0
+    # Capped as the kernel does at boot (the file takes an s32).
+    ((${#def} > 10 || def > 2147483647)) && def=2147483647
+    for f in /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us; do
+        echo "$def" > "$f" 2>/dev/null
     done
 }
 

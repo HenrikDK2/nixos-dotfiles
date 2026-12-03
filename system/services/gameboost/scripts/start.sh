@@ -184,12 +184,14 @@ disable_sata_power_management() {
     done
 }
 
+# Turn off APST (the drive's own idle power states), so the game's first read
+# after a pause doesn't wait for the drive to wake (its exit latency, up to
+# tens of ms). The kernel builds the APST table from each controller's latency
+# tolerance and turns APST off at 0. The file exists only on drives with APST.
 disable_nvme_power_management() {
-    local nvme_dev
-    for nvme_dev in /sys/block/nvme*/device; do
-        [ -d "$nvme_dev/power" ] || continue
-        set_saved "$nvme_dev/power/autosuspend_delay_ms" -1
-        set_saved "$nvme_dev/power/control" on
+    local f
+    for f in /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us; do
+        set_saved "$f" 0
     done
 }
 
@@ -384,7 +386,7 @@ boost_render_thread() {
 # Processes the game starts after detection (Proton starting the .exe, a
 # launcher starting the game) are covered by running the priority step again.
 # Runs in the foreground: gameboostd SIGTERMs start.sh when game mode ends.
-FOLLOW_UP=(10 boost 20 render 27 boost)   # +10 s, +30 s (+3 s sample), +60 s
+FOLLOW_UP=(10 boost 20 render 27 boost 30 pageout)   # +10 s, +30 s (+3 s sample), +60 s, +90 s
 
 follow_up() {
     local i
@@ -394,6 +396,7 @@ follow_up() {
         case ${FOLLOW_UP[i + 1]} in
             boost) boost_tree "$@" ;;
             render) tree_pids "$@"; boost_render_thread "${TREE[@]}" ;;
+            pageout) ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; pageout_steam_helper ) & ;;
         esac
     done
 }
@@ -474,6 +477,33 @@ reclaim_idle_apps() {
         # and not retried.
         echo "$((cur / 4)) swappiness=200" > "$cg/memory.reclaim" 2>/dev/null
     done
+}
+
+# Steam games run inside Steam's own cgroup, which reclaim_idle_apps skips as
+# a whole. Its largest idle part is Steam's web helper (library, store,
+# friends; often a few hundred MB): page out just those processes into zram,
+# never the game's. Only when the helper shares a game's cgroup; otherwise the
+# cgroup reclaim covered it. Run from follow_up 90 s in, once the helper has
+# finished the launch UI and the overlay setup, so what goes out stays out;
+# the first overlay open afterwards is a little slower. It runs at SCHED_IDLE
+# and can be starved for a while, so game mode is checked again right before.
+pageout_steam_helper() {
+    local c name pid cg line pids=()
+    [ -f "$FLAG" ] || return 0
+    for c in /proc/[0-9]*/comm; do
+        IFS= read -r name < "$c" || continue
+        [[ $name == steamwebhelper ]] || continue
+        pid=${c#/proc/}
+        pids+=("${pid%/comm}")
+    done 2>/dev/null
+    ((${#pids[@]})) || return 0
+    cg=
+    while IFS= read -r line || [ -n "$line" ]; do
+        [[ $line == 0::* ]] && { cg=${line#0::}; break; }
+    done 2>/dev/null < "/proc/${pids[0]}/cgroup"
+    [ -n "$cg" ] && is_game_cg "$cg" || return 0
+    [ -f "$FLAG" ] || return 0
+    python3 -I "${BASH_SOURCE[0]%/*}/pageout.py" "${pids[@]}" >/dev/null 2>&1
 }
 
 # KWin effects that cost during a game: shakecursor checks every pointer

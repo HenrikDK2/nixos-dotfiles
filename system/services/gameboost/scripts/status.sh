@@ -82,6 +82,7 @@ while IFS='=' read -r file value; do
     [[ $key =~ ^/sys/devices/system/cpu/cpu[0-9]+/cpufreq/(.+)$ ]] && key="cpu*/cpufreq/${BASH_REMATCH[1]}"
     [[ $key =~ ^/sys/bus/pci/devices/[^/]+/power/control$ ]] && key='pci */power/control'
     [[ $key =~ ^/sys/class/scsi_host/host[0-9]+/ ]] && key="scsi host*/${file##*/}"
+    [[ $key =~ ^/sys/class/nvme/nvme[0-9]+/ ]] && key="nvme*/power/${file##*/}"
     if [[ -z ${count[$key]+x} ]]; then
         order+=("$key")
         count[$key]=0
