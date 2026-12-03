@@ -16,46 +16,11 @@
     # The x86-64-v3 binary cache is added by nixos-x86-64-v3-repo's module.
   };
 
-  # Garbage collection
-  # Weekly in effect: checked daily, and run once the last run is a week old
-  # and no game is active (gameboost/maintenance.nix).
-  nix.gc = {
-    automatic = true;
-    dates = "daily";
-    options = "--delete-older-than 14d";
-  };
-
-  # Unattended Nix work (auto-upgrade, GC, store optimise) runs in an
-  # idle-priority slice so it only uses CPU that the desktop are not using.
-  systemd.slices.background = {
-    description = "Idle-priority background maintenance";
-    sliceConfig = {
-      CPUWeight = "idle";
-      # Reclaim within the slice first instead of evicting the desktop's and
-      # Steam's page cache. Throttles, never kills. Counts anonymous memory
-      # too, so it is an absolute size that an evaluation (1.5-3 GB) still
-      # fits in on any machine; a percentage would throttle it on 8 GB.
-      MemoryHigh = "4G";
-    };
-  };
-
-  # Builds started by hand (nix build, nix shell) don't compete with the
-  # desktop or a game either. The I/O class only matters on SATA disks.
+  # Unattended Nix work runs in background.slice (maintenance.nix); builds
+  # started by hand (nix build, nix shell) don't compete with the desktop or
+  # a game either. The I/O class only matters on SATA disks.
   nix.daemonCPUSchedPolicy = "batch";
   nix.daemonIOSchedClass = "idle";
-
-  systemd.services.nix-gc.serviceConfig = {
-    Slice = "background.slice";
-    IOSchedulingClass = "idle";
-  };
-
-  # Deduplicate the store in a background run right after each weekly GC
-  # (nix-gc starts it, see gameboost/maintenance.nix), not during every build
-  # and download (auto-optimise-store). No timer of its own: the
-  # nix-optimise unit exists whenever Nix is enabled.
-  nix.optimise.automatic = false;
-
-  systemd.services.nix-optimise.serviceConfig.Slice = "background.slice";
 
   # logrotate only rotates wtmp and btmp here (monthly, once over 1 MB), so a
   # daily check is plenty (upstream's own timer), not hourly. Its config is

@@ -1,11 +1,7 @@
 { config, lib, pkgs, inputs, ... }:
 
 let
-  pwd = builtins.getEnv "PWD";
-  flakeDir =
-    if pwd != "" && builtins.pathExists (pwd + "/flake.nix")
-    then pwd
-    else "/home/henrik/nixos";
+  inherit (config.dotfiles) flakeDir;
 
   stamp = "/var/lib/generation-stamp";
 
@@ -23,7 +19,9 @@ in
   system.autoUpgrade = {
     enable = true;
     operation = "boot";
-    flake = flakeDir;
+    # nixos-rebuild picks nixosConfigurations.<hostname> and has no fallback,
+    # so name the configuration: upgrades keep working whatever the hostname.
+    flake = "${flakeDir}#nixos";
     allowReboot = false;
     # Flake system: inputs are updated by main.sh. --upgrade would only add a
     # nix-channel --update of a channel this system does not use.
@@ -58,7 +56,7 @@ in
 
     serviceConfig = {
       # Builds run in-process as root, inside this unit's cgroup, so the idle
-      # slice (see configuration.nix) covers every compiler/substituter it spawns.
+      # slice (see maintenance.nix) covers every compiler/substituter it spawns.
       Slice = "background.slice";
       IOSchedulingClass = "idle";
 
@@ -67,8 +65,9 @@ in
       ExecCondition = lib.getExe upgradeGate;
       Restart = "on-failure";
       RestartSec = "1h";
-      # Keeps PWD == flakeDir when the service re-evaluates the config,
-      # so the detected path survives automatic upgrades.
+      # Keeps PWD == flakeDir when the service evaluates the config, so
+      # dotfiles.flakeDir (detected from $PWD) stays the same path in the
+      # upgraded system.
       WorkingDirectory = flakeDir;
     };
 
