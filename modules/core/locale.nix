@@ -3,6 +3,7 @@
 {
   time.timeZone = "Europe/Copenhagen";
   console.keyMap = "dk-latin1";
+  services.xserver.xkb.layout = "dk";
 
   i18n = {
     defaultLocale = "en_DK.UTF-8";

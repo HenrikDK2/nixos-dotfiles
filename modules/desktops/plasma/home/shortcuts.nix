@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, osConfig, ... }:
 
 let
   nums = map toString (lib.range 1 9);
@@ -21,7 +21,7 @@ let
     "9" = ")";
   };
 in
-{
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   programs.plasma.shortcuts = {
     kwin =
       bind (n: "Switch to Desktop ${n}") (n: "Meta+${n}")

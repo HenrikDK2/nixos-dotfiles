@@ -1,6 +1,6 @@
-{ pkgs, ... }:
+{ lib, osConfig, pkgs, ... }:
 
-{
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   home.packages = [ pkgs.monaspace ];
 
   programs.konsole = {

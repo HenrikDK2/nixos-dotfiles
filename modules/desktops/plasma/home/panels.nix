@@ -1,6 +1,6 @@
-{ ... }:
+{ lib, osConfig, ... }:
 
-{
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   programs.plasma.panels = [
     {
       location = "left";

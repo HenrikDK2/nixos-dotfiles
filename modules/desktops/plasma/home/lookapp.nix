@@ -1,6 +1,6 @@
-{ inputs, pkgs, ... }:
+{ lib, osConfig, pkgs, ... }:
 
-{
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   home.packages = [
     pkgs.lookapp-lto-x86_64-v3
   ];
