@@ -245,8 +245,8 @@ in
       IOSchedulingClass = "idle";
       IOSchedulingPriority = 7;
 
-      # Cheap, and makes `systemctl status` show CPU and memory use.
-      CPUAccounting = true;
+      # Cheap, and makes `systemctl status` show memory use. CPU accounting
+      # is always on: systemd 258 removed CPUAccounting= and warns about it.
       MemoryAccounting = true;
     };
   };

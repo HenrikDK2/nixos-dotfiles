@@ -32,6 +32,9 @@ pkgs.testers.runNixOSTest {
     };
 
     config = {
+      # gameboost.service is wanted by graphical.target, as on the desktop.
+      systemd.defaultUnit = "graphical.target";
+
       users.users.alice = { isNormalUser = true; uid = 1000; linger = true; };
 
       # Stopped for the game and started again after it.
