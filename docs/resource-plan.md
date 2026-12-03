@@ -905,7 +905,7 @@ A second pass over areas round 1 didn't cover: system services, rebuild and boot
 
 ### R2.2 Boot, disks and local builds
 
-- **noatime that actually applies** (`system/modules/filesystems.nix`, new). `rootflags=noatime` never did anything: NixOS boots with `root=fstab`, and systemd-fstab-generator uses `rootflags` only for a `root=` device. The new module adds `noatime` to every ext4, btrfs, xfs and f2fs entry from the hardware configuration (vfat, tmpfs and bind mounts are untouched), and the kernel parameter is gone. Saves the once-a-day atime inode update for every file read on writable mounts (Steam library, browser and mail profiles, caches). `/nix/store` is read-only and never updated atime anyway.
+- **`rootflags=noatime` removed** (`system/modules/boot.nix`). It never did anything: NixOS boots with `root=fstab`, and systemd-fstab-generator uses `rootflags` only for a `root=` device. Mounts keep the kernel default, `relatime` (atime written at most once a day per file). Real `noatime` was tried and left out; see [Considered and left out](#considered-and-left-out).
 - **Performance governor without cpupower** (`system/modules/boot.nix`). `powerManagement.cpuFreqGovernor` installs cpupower, which nixpkgs builds from the kernel's own source tree. For the CachyOS kernel that tree is on no binary cache, so every kernel update (about weekly) downloaded the kernel source, unpacked and patched about 1.5 GB, and compiled cpupower. `cpu-governor.service` writes `performance` to the same sysfs files at the same point in boot. Lost: the `cpupower` command (`nix shell nixpkgs#linuxPackages.cpupower` when needed).
 - **Mesa shader cache 5 GB** (`system/modules/gpu.nix`, `MESA_SHADER_CACHE_MAX_SIZE`). The per-user cache is shared by the desktop, Faugus/umu games and Minecraft, and at the 1 GB default a large game evicts its own shaders and compiles them again on the next run. Steam games have their own per-game cache, for which Steam already sets 5G. Disk only; the cache index is a fixed 1.3 MB.
 
@@ -944,7 +944,6 @@ This replaces 1.5. It saves the patcher's Python start at each config change and
 |---|---|
 | Memory profiling | `cat /proc/sys/vm/mem_profiling` prints 0; `dmesg \| grep -i 'allocation profiling'` |
 | khugepaged | `cat /sys/kernel/mm/transparent_hugepage/khugepaged/defrag` prints 0 |
-| noatime | `findmnt -no TARGET,OPTIONS -t ext4,btrfs,xfs,f2fs` shows `noatime` |
 | Governor | `cat /sys/devices/system/cpu/cpufreq/policy*/scaling_governor`; `systemctl status cpu-governor` |
 | Firewall | `sudo nft list chain inet nixos-fw rpfilter` fails; `sysctl net.ipv4.conf.<nic>.rp_filter` prints 2 |
 | powerdevil | `systemctl --user show plasma-powerdevil -p Environment`; its thread list (`/proc/<pid>/task/*/comm`) loses the ddcutil threads |
@@ -1080,6 +1079,7 @@ Undo: `sudo nixos-rebuild switch --rollback`, or pick an older generation in the
 | HM as a user service at login | Would run the activation, and the plasma-manager re-runs it causes, in parallel with Plasma startup at every login. |
 | Safe Browsing off | Loses malware protection. |
 | `steam_dev.cfg` `unShaderBackgroundProcessingThreads` (round 1, optional) | Steam already defaults to a quarter of the CPUs and pauses shader processing while a game runs. |
+| `noatime` on every disk mount (instead of the default `relatime`) | Mesa's multi-file shader cache evicts by atime, so with `noatime` it would throw out old but daily-used shaders first; systemd-tmpfiles would also delete files in `/tmp` and `/var/tmp` that are only read. `relatime` already limits atime writes to once a day per file. |
 | userborn instead of the Perl user setup | Tens of ms per boot, still experimental, and a rollback past it can leave new UIDs behind. |
 | `programs.fish.generateCompletions = false` | Decided: kept. About a CPU-minute per nixpkgs update, but ~120 commands would lose option completions. |
 | Dropping lsfg-vk or its UI | Decided: both kept, although both build locally (~2.3 CPU-minutes per update). |
@@ -1124,7 +1124,7 @@ Phase 3, during games only:
 Round 2:
 
 - **RAM:** 4–8 MB in pipewire-pulse, ~32 MB of `page_ext` on 16 GB, the Dolphin daemon's 10–25 MB after use, and 200–400 MB of Steam's web helper in zram during Steam games.
-- **Background:** ~10 wakeups/s fewer in powerdevil, no FIB lookup per received packet, no atime writes.
+- **Background:** ~10 wakeups/s fewer in powerdevil, no FIB lookup per received packet.
 - **Rebuilds:** no local cpupower build per kernel update, and one flake input fewer.
 
 All of these are estimates until measured as above.
