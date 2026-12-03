@@ -1,6 +1,6 @@
 # NixOS dotfiles
 
-NixOS + KDE Plasma setup tuned for gaming, with GameBoost, an automatic performance mode for games.
+NixOS setup (KDE Plasma or COSMIC) tuned for gaming, with GameBoost, an automatic performance mode for games.
 
 ## Install
 
@@ -50,7 +50,7 @@ Every user gets Firefox, git, micro, fastfetch and the fish shell, plus GameBoos
 
 | Bundle | Installs |
 |---|---|
-| `gaming` | Steam (started at login, CachyOS Proton x86-64-v3 as the default compatibility tool), Faugus Launcher, gamescope, protontricks, ProtonPlus, lsfg-vk with its UI, `ffxi-backup`; 32-bit graphics |
+| `gaming` | Steam (started at login, CachyOS Proton x86-64-v3 as the default compatibility tool), Faugus Launcher, gamescope, protontricks, ProtonPlus, lsfg-vk with its UI, `ffxi-backup`. System side: 32-bit graphics and ALSA, ntsync, Steam controller udev rules, Proton environment (Wayland, WoW64, low-latency DXVK) |
 | `development` | Zed (telemetry and AI off), Node.js, Python 3 with numpy |
 | `media` | mpv (GPU video decoding), TIDAL Hi-Fi |
 | `communication` | Discord and Thunderbird (telemetry off), both started at login |
@@ -66,7 +66,7 @@ At build time (builds run with `--impure`):
 
 At login:
 
-- **Monitor resolution**: wallpapers are cropped to each monitor, and the scale follows its pixel count: 2560x1440 and smaller is 1.0, 5120x1440 is 1.15, linear in between and above, rounded to 0.05. `display.scale` overrides it.
+- **Monitors** (Plasma): each monitor's scale follows its native pixel count: 2560x1440 and smaller is 1.0, 5120x1440 is 1.15, 3840x2160 is 1.2 (linear, rounded to 0.05). `display.scale` overrides it. Wallpapers are cropped to the largest monitor, once per resolution. COSMIC keeps its own display settings.
 
 If a detected value is wrong, pin it in `settings.nix`:
 
@@ -103,12 +103,12 @@ modules/
   core/                 always on: boot, kernel and latency tuning, GameBoost, audio,
                         network, Nix, maintenance, auto-update, users, shell, nix-session
   hardware/             GPU vendor settings and peripherals, from detection
-  desktops/common/      shared by both desktops: services, autostart, display fit, cursor
-  desktops/plasma/      KDE Plasma, configured with plasma-manager
+  desktops/common/      shared by both desktops: services, fonts, printing, autostart, cursor
+  desktops/plasma/      KDE Plasma, configured with plasma-manager; display fit at login
   desktops/cosmic/      COSMIC
   features/<bundle>/    one per bundle: home/ is per user, the rest is the system side
   home/                 Home Manager options and what every user gets
-tests/                  fingerprint.nix and diff.py
+tests/                  fingerprint.nix, diff.py and matrix.nix
 docs/                   latency.md (input/display latency), resource-plan.md
 ```
 
@@ -126,6 +126,12 @@ python3 tests/diff.py /tmp/before.json /tmp/after.json
 ```
 
 No output means nothing changed. A changed `/toplevel`, `/etc/profiles/per-user/*` or `/home/*/files` on its own comes from package order and is fine when the sorted package lists match. The GPU and form factor are pinned (AMD desktop), so the result is the same on any machine.
+
+`tests/matrix.nix` evaluates the configuration under other settings (COSMIC, a user without bundles, a second user, laptop with NVIDIA, Intel, no GPU, a misspelt bundle) and lists, per case, the checks that failed:
+
+```bash
+nix eval --impure --json --expr 'import ./tests/matrix.nix { }'
+```
 
 ## Temporary apps (nix-session)
 

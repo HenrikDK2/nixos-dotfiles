@@ -630,7 +630,7 @@ systemd.shutdownRamfs.enable = false;  # no copy of systemd-shutdown into /run/i
 
 ### 2.11 Fold system-tuning into `boot.kernel.sysctl`
 
-Every value in `system-tuning/script.sh` is static, and `is_laptop` can be `helpers.isLaptop` at build time. Today the service starts bash and sysctl at every boot and switch. It also waits for, and pulls in, NetworkManager for no sysctl reason. `systemd-sysctl` applies the same keys early in boot, and to network interfaces as they appear.
+Every value in `system-tuning/script.sh` is static, and `is_laptop` can be `config.dotfiles.hardware.formFactor == "laptop"` at build time. Today the service starts bash and sysctl at every boot and switch. It also waits for, and pulls in, NetworkManager for no sysctl reason. `systemd-sysctl` applies the same keys early in boot, and to network interfaces as they appear.
 
 No key needs `lib.mkForce`. NixOS sets `kptr_restrict`, `max_map_count`, `disable_ipv6` and `core_pattern` with mkDefault. `net.core.rmem_max`/`wmem_max` take the highest value defined, so mkForce would only throw away a higher value from another module. Evaluated: the folded set renders the same values as the script.
 
@@ -668,8 +668,8 @@ One ordering change to check: the script ran after NetworkManager, while systemd
 | `MALLOC_ARENA_MAX=2` for lactd | `systemd.services.lactd.environment.MALLOC_ARENA_MAX = "2";` | Fewer fragmented glibc arenas | lactd is in `systemd.packages`, so it gets a drop-in by itself. Not for plasmashell or kded6: they pass their environment to every app they launch. |
 | `nix.daemonCPUSchedPolicy = "batch"; nix.daemonIOSchedClass = "idle";` | `modules/core/nix.nix` | Your own `nix build`/`nix shell` builds stop competing with the game and desktop | Root jobs already run in `background.slice`. The I/O class only matters on SATA disks; NVMe with the `none` scheduler ignores it. |
 | `systemd.slices.background.sliceConfig.MemoryHigh = "4G";` | `modules/core/maintenance.nix` | Upgrades, GC and optimise reclaim within their own cgroup first, instead of evicting the desktop's and Steam's page cache | Throttles, never kills. Counts anonymous memory as well as page cache; an absolute size that an evaluation (1.5–3 GB) fits in on any machine. |
-| `services.upower.noPollBatteries = lib.mkIf (!helpers.isLaptop) true;` | `modules/desktops/plasma/system.nix` (add `helpers` to the arguments) | Periodic peripheral battery refresh | HID batteries report by uevent |
-| `networking.networkmanager.unmanaged = lib.mkIf (!helpers.isLaptop) [ "type:wifi" ];` | `network.nix` | No Wi-Fi scans, and wpa_supplicant is never D-Bus activated | **Not applied.** Only after `nmcli device` shows no Wi-Fi device on the desktop; otherwise it leaves Wi-Fi offline. |
+| `services.upower.noPollBatteries = lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") true;` | `modules/desktops/common/system.nix` | Periodic peripheral battery refresh | HID batteries report by uevent |
+| `networking.networkmanager.unmanaged = lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") [ "type:wifi" ];` | `network.nix` | No Wi-Fi scans, and wpa_supplicant is never D-Bus activated | **Not applied.** Only after `nmcli device` shows no Wi-Fi device on the desktop; otherwise it leaves Wi-Fi offline. |
 | udev hdparm rule: `ACTION=="add"` instead of `"add\|change"` | `udev.nix` | A few forks per trigger | |
 | GameBoost patterns built in Nix and validated in the derivation; ExecStart runs `gameboostd` directly | `gameboost/default.nix` | One bash and one `gameboostd -n` per boot | A bad pattern then fails the build, not the service |
 
