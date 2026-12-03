@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 
 {
   users.defaultUserShell = pkgs.fish;
@@ -10,7 +10,8 @@
     useBabelfish = true;
 
     shellAliases = {
-      nix-switch = "sudo nixos-rebuild switch --impure --flake ./";
+      # Works from any directory: the checkout is dotfiles.flakeDir.
+      nix-switch = "sudo nixos-rebuild switch --impure --flake ${config.dotfiles.flakeDir}#nixos";
     };
 
     interactiveShellInit = ''
