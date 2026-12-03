@@ -8,6 +8,9 @@
 #       0 BOOTUP_DEFAULT*:
 #       1 3D_FULL_SCREEN :
 #       3          VIDEO *:   8   ...        (smu7)
+#   only the profiles the ASIC maps, no ':' (vangogh, renoir APUs); the
+#   kernel's default, BOOTUP_DEFAULT (0), is then not listed and nothing
+#   carries a '*': the active profile is that default.
 #   all pairs on one line (smu13.0.7):
 #       0 BOOTUP_DEFAULT  1 3D_FULL_SCREEN* 2 POWER_SAVING   3 VIDEO         * ...
 # The index is the kernel's PP_SMC_POWER_PROFILE_* value.
@@ -31,11 +34,11 @@ pp_name_index() {
 # A pair whose index is not its name's enum value is not trusted: nothing is
 # reported for the whole file.
 pp_profile() {
-    local line w name i n pairs stars=0 cur='' bad=0 REPLY
+    local line='' w name i n pairs stars=0 cur='' bad=0 zero=0 REPLY
     local -a tok
     pp_idx='' pp_cur='' pp_layout=unknown
 
-    while IFS= read -r line || [[ -n $line ]]; do
+    while IFS= read -r line || [[ -n ${line-} ]]; do
         read -ra tok <<< "$line"
         n=${#tok[@]} pairs=0
         for ((i = 0; i + 1 < n; i++)); do
@@ -46,6 +49,7 @@ pp_profile() {
             pp_name_index "$name" || continue
             ((REPLY == 10#${tok[i]})) || bad=1
             pairs=$((pairs + 1))
+            ((REPLY)) || zero=1
             [[ $name == 3D_FULL_SCREEN ]] && pp_idx=$REPLY
             if [[ $w == *\** || ${tok[i + 2]-} == \** ]]; then
                 cur=$REPLY
@@ -55,10 +59,14 @@ pp_profile() {
         done
         ((pairs)) || continue
         if ((pairs > 1)); then pp_layout=line; else pp_layout=rows; fi
-    done 2>/dev/null < "$1"
+    done 2>/dev/null < "$1" || :   # unreadable: nothing found
 
     ((bad)) && pp_idx=''
     ((bad)) && return 0
-    ((stars == 1)) && pp_cur=$cur
+    if ((stars == 1)); then
+        pp_cur=$cur
+    elif ((stars == 0 && !zero)) && [[ $pp_layout == rows ]]; then
+        pp_cur=0   # BOOTUP_DEFAULT, unlisted on these APUs (see above)
+    fi
     return 0
 }

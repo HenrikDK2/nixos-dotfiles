@@ -3,9 +3,9 @@
 # against the process command line (arguments joined by spaces, at most 4 KiB).
 #
 # Every "/" also matches "\" (Wine rewrites argv to the Windows command
-# line): outside a bracket expression "/" becomes "[/\]", inside one the "\"
-# is added to the class. Edits are checked at build time against
-# tests/cmdlines.tsv (see default.nix).
+# line): outside a bracket expression "/" becomes "[/\]", inside one a "\"
+# is added just before its closing "]" (where it can't be part of a range).
+# Edits are checked at build time against tests/cmdlines.tsv (default.nix).
 { lib }:
 
 let
@@ -28,14 +28,14 @@ let
           else if st.first && c == "]" then st // { out = st.out + c; first = false; prev = c; }
           else if st.prev == "[" && !st.first && (c == ":" || c == "." || c == "=") then
             st // { out = st.out + c; cls = c; prev = c; }
-          else if c == "]" then st // { out = st.out + c; br = false; prev = c; }
-          else if c == "/" then st // { out = st.out + "/\\"; first = false; prev = c; }
+          else if c == "]" then st // { out = st.out + (if st.slash then "\\]" else "]"); br = false; prev = c; }
+          else if c == "/" then st // { out = st.out + c; first = false; slash = true; prev = c; }
           else st // { out = st.out + c; first = false; prev = c; }
         else if c == "\\" then st // { out = st.out + c; esc = true; prev = c; }
-        else if c == "[" then st // { out = st.out + c; br = true; first = true; caret = false; prev = c; }
+        else if c == "[" then st // { out = st.out + c; br = true; first = true; caret = false; slash = false; prev = c; }
         else if c == "/" then st // { out = st.out + "[/\\]"; prev = c; }
         else st // { out = st.out + c; prev = c; };
-      init = { out = ""; esc = false; br = false; first = false; caret = false; cls = null; prev = ""; };
+      init = { out = ""; esc = false; br = false; first = false; caret = false; slash = false; cls = null; prev = ""; };
     in
     (lib.foldl' step init (lib.stringToCharacters re)).out;
 
@@ -49,7 +49,10 @@ let
 
     ".*/proton waitforexitandrun"
     "minecraft.+\\.jar"
-    "/Games/.+\\.(AppImage|x86_64|i386)( |$)"
+    # The program itself, not an argument: "cp …/Games/x.x86_64 /mnt" or
+    # "gdb …/Games/x.x86_64" is not the game. A space before "/Games" (an
+    # unusual install path) is not covered.
+    "^[^ ]*/Games/.+\\.(AppImage|x86_64|i386)( |$)"
     "/steamapps/common/.+\\.(AppImage|x86_64|i386)"
     "Hytale/.*/(HytaleClient|HytaleServer\\.jar)"
     "[A-Za-z]:/.+\\.exe"
@@ -62,6 +65,11 @@ let
   # launcher keeps game mode for the whole session.
   reaperExcludes = [
     "(link2ea://launchgame|/Electronic Arts/EA Desktop)"
+    # Install scripts and redistributables Steam runs before a game's first
+    # start, in a reaper session of their own.
+    "^[^ ]*/reaper SteamLaunch AppId=[0-9]+ Install=1( |$)"
+    "iscriptevaluator\\.exe"
+    "/Steam/legacycompat/"
   ];
 
   excludes = reaperExcludes ++ [
@@ -72,9 +80,7 @@ let
     "[A-Za-z]:/[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/"
 
     # Steam runtime, compatibility tools, and internal processes
-    "/Steam/legacycompat/"
     "/steamapps/compatdata/"
-    "iscriptevaluator\\.exe"
     "bin/d3ddriverquery64\\.exe"
     "pv-adverb"
     "pressure-vessel/bin/pressure-vessel-wrap"
@@ -99,10 +105,16 @@ let
     # ("Game Launcher.exe") is not caught: the command line has lost its
     # argument boundaries.
     "/[^/ ]*[Ll]aunch(er|[Pp]ad)[^/ ]*\\.exe( |$)"
-    "/[^/ ]*[Ss]etup[^/ ]*\\.exe( |$)"
+    "/[^/ ]*[Ss][Ee][Tt][Uu][Pp][^/ ]*\\.exe( |$)"
     "/[^/ ]*[Ii]nstall[^/ ]*\\.exe( |$)"
     "/[^/ ]*[Uu]pdat[^/ ]*\\.exe( |$)"
     "/[^/ ]*[Rr]edist[^/ ]*\\.exe( |$)"
+    "/oalinst\\.exe( |$)"
+    # Whole folders of them ("_CommonRedist/DirectX/DXSETUP.exe",
+    # "Installers/…"); "Installed Games" is not one.
+    "/_?_?[Cc]ommon[Rr]edist/"
+    "/[Rr]edist/"
+    "/[Ii]nstall(ers?)?/"
     "/dotnet"
     "/7z\\.exe" # archive extraction used by game launchers
 

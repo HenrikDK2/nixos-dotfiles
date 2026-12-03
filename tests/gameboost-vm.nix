@@ -90,7 +90,8 @@ pkgs.testers.runNixOSTest {
         machine.succeed(run_game)
         wait_game_mode()
         pid = game_pid()
-        machine.succeed("grep -q '^pid=' /run/gameboost/running.flag")
+        # The game itself is tracked, not a wrapper that has its path in argv.
+        machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
         machine.wait_until_succeeds(f"test \"$(ps -o ni= -p {pid} | tr -d ' ')\" = -11", timeout=60)
         # The weight boost needs the cpu controller in the game's cgroup.
         # systemd's user manager enables it only when some unit there asks
@@ -118,7 +119,9 @@ pkgs.testers.runNixOSTest {
             timeout=120,
         )
         wait_game_mode()
-        machine.succeed(f"kill {game_pid()}")
+        pid = game_pid()
+        machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
+        machine.succeed(f"kill {pid}")
         wait_normal_mode()
   '';
 }

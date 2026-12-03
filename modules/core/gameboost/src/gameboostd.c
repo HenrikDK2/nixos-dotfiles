@@ -1104,6 +1104,11 @@ static int classify(const char *game_pat, const char *excl_pat,
   while (fgets(line, sizeof line, stdin)) {
     ++lineno;
     size_t n = strcspn(line, "\n");
+    if (!line[n] && !feof(stdin)) { /* longer than the buffer: drop the rest */
+      int c;
+      while ((c = getchar()) != EOF && c != '\n')
+        ;
+    }
     line[n] = '\0';
     if (!n || line[0] == '#')
       continue;

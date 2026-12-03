@@ -9,6 +9,10 @@ game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=570 -- /hom
 game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1245620 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper/_v2-entry-point --verb=waitforexitandrun -- /home/u/.local/share/Steam/steamapps/common/Proton - Experimental/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/ELDEN RING/Game/start_protected_game.exe
 game	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=377160 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton 9.0 (Beta)/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/Fallout 4/Fallout4Launcher.exe
 none	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=228980 Install=1 -- /home/u/.local/share/Steam/steamapps/common/Steamworks Shared/_CommonRedist/vcredist/2022/VC_redist.x64.exe /q
+# Install scripts in a reaper session of their own (first start of a game).
+excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1091500 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/SteamLinuxRuntime_soldier/_v2-entry-point --verb=waitforexitandrun -- /home/u/.local/share/Steam/steamapps/common/Proton 7.0/proton waitforexitandrun /home/u/.local/share/Steam/legacycompat/iscriptevaluator.exe --get-current-step 1091500
+excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1091500 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton 7.0/proton waitforexitandrun C:\Program Files (x86)\Steam\legacycompat\iscriptevaluator.exe --get-current-step 1091500
+excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1091500 Install=1 -- /home/u/.local/share/Steam/steamapps/common/Proton 7.0/proton waitforexitandrun /home/u/.local/share/Steam/steamapps/common/Game/_CommonRedist/vcredist/2019/VC_redist.x64.exe /q
 excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1237970 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton 9.0 (Beta)/proton waitforexitandrun C:/Program Files/Electronic Arts/EA Desktop/EA Desktop/EALauncher.exe link2ea://launchgame/1237970
 
 # Proton / Wine processes: Windows paths in either separator.
@@ -22,6 +26,9 @@ excluded	Z:\home\u\Games\Heroic\Game\GameLauncherHelper.exe
 excluded	Z:\home\u\Games\Game\Setup.exe
 excluded	Z:\home\u\Games\Game\vcredist_x64.exe /q
 excluded	Z:\home\u\Games\Game\Uninstall.exe
+excluded	Z:\home\u\Games\Game\_CommonRedist\DirectX\Jun2010\DXSETUP.exe /silent
+excluded	Z:\home\u\Games\Game\Redist\oalinst.exe /s
+excluded	Z:\home\u\Games\Game\Installers\dotNetFx40_Full_x86_x64.exe /q
 excluded	Z:\home\u\Games\Game\GameUpdater.exe --silent
 excluded	C:\windows\system32\winedevice.exe
 excluded	c:\windows\system32\conhost.exe --headless
@@ -41,11 +48,14 @@ game	/home/u/.local/share/Steam/steamapps/common/ProjectZomboid/projectzomboid/P
 excluded	/home/u/.local/share/Steam/steamapps/common/ProjectZomboid/projectzomboid/ProjectZomboid64 -servername foo
 game	/nix/store/abc-openjdk-21/bin/java -Xmx4G -cp /home/u/.minecraft/libraries/a.jar:/home/u/.minecraft/versions/1.21/1.21.jar net.minecraft.client.main.Main
 
-# Tools and scripts that touch game files.
-excluded	find /home/u/Games/Celeste/Celeste.x86_64 -newer /tmp/x
-excluded	sudo find /home/u/Games/Celeste/Celeste.x86_64 -newer /tmp/x
-excluded	timeout 60 rsync -a /home/u/Games/a.x86_64 /mnt/backup/
+# Tools and scripts that touch game files: a native game under /Games must
+# be the program itself, not an argument.
+none	find /home/u/Games/Celeste/Celeste.x86_64 -newer /tmp/x
+none	sudo find /home/u/Games/Celeste/Celeste.x86_64 -newer /tmp/x
+none	timeout 60 rsync -a /home/u/Games/a.x86_64 /mnt/backup/
+none	cp /home/u/Games/Celeste/Celeste.x86_64 /mnt/backup/
+none	gdb /home/u/Games/Celeste/Celeste.x86_64 core
 excluded	/home/u/Games/run.sh /home/u/Games/a.x86_64
-excluded	bash /home/u/Games/start.sh /home/u/Games/a.x86_64
+none	bash /home/u/Games/start.sh /home/u/Games/a.x86_64
 none	yay -S foo
 none	/usr/bin/python3 /home/u/.local/bin/umu-run /home/u/Games/x/game
