@@ -84,9 +84,9 @@ in
       example = 1.25;
       description = ''
         Display scale for every monitor. By default it is worked out at login
-        from each monitor's native pixel count, linearly and never below 1.0:
-        2560x1440 (3.7 MP) and smaller is 1.0, 5120x1440 (7.4 MP) is 1.15,
-        3840x2160 (8.3 MP) about 1.19.
+        from each monitor's native pixel count, linearly, never below 1.0 and
+        rounded to the nearest 0.05: 2560x1440 (3.7 MP) and smaller is 1.0,
+        5120x1440 (7.4 MP) is 1.15, 3840x2160 (8.3 MP) is 1.2.
       '';
     };
 
