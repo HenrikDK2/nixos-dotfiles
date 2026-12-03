@@ -28,15 +28,6 @@ in
     pkgs.jq
   ];
 
-  xdg.configFile."applications/tidal-hifi.desktop".text = ''
-    [Desktop Entry]
-    Type=Application
-    Name=TIDAL Hi-Fi
-    Exec=${pkgs.tidal-hifi}/bin/tidal-hifi --no-sandbox %U
-    Terminal=false
-    Categories=AudioVideo;Audio;Player;
-  '';
-
   home.activation.tidalConfig =
     lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       $DRY_RUN_CMD ${tidalConfigScript}

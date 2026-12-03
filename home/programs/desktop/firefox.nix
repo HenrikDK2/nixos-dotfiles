@@ -3,6 +3,10 @@
 let
   addonUrl = name:
     "https://addons.mozilla.org/firefox/downloads/latest/${name}/latest.xpi";
+
+  # RX 6000 and newer decode AV1 in hardware. Set to false on GPUs without
+  # AV1 decode (RX 5000, Vega, Raven/Renoir APUs; check for AV1 in `vainfo`).
+  gpuDecodesAv1 = true;
 in
 {
   programs.firefox = {
@@ -125,6 +129,11 @@ in
         "browser.newtabpage.activity-stream.feeds.weatherfeed" = false;
         "browser.newtabpage.activity-stream.showWeather" = false;
         "browser.region.update.enabled" = false;
+
+        # Without hardware AV1 decode, sites like YouTube send AV1 anyway and
+        # it is decoded on the CPU; turning AV1 off makes them send VP9 or
+        # H.264, which the GPU decodes.
+        "media.av1.enabled" = lib.mkIf (!gpuDecodesAv1) false;
       };
     };
   };
