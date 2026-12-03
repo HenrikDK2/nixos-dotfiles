@@ -1,0 +1,6 @@
+NUM        MODE_NAME     SCLK_UP_HYST   SCLK_DOWN_HYST SCLK_ACTIVE_LEVEL     MCLK_UP_HYST   MCLK_DOWN_HYST MCLK_ACTIVE_LEVEL
+  0   BOOTUP_DEFAULT:        0              100               30                0              100               10
+  1   3D_FULL_SCREEN:        0              100               30                0              100               10
+  2     POWER_SAVING:       10                0               30                -                -                -
+  3            VIDEO *:        0              100               30               10               16               31
+  4               VR:        0               15               30                -                -                -

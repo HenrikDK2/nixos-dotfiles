@@ -8,9 +8,7 @@ let
     name = "display-fit";
     runtimeInputs = with pkgs; [
       coreutils
-      findutils
       gawk
-      gnused
       imagemagick
       jq
       systemd

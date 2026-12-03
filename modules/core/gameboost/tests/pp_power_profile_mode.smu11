@@ -1,0 +1,19 @@
+NUM        MODE_NAME     BUSY_SET_POINT      FPS   USE_RLC_BUSY MIN_ACTIVE_LEVEL
+  0 BOOTUP_DEFAULT*:
+                        0(       GFXCLK)       70       60          0              0
+                        1(       SOCCLK)       10       60          0              0
+                        2(        MEMLK)       10       60          0              0
+  1 3D_FULL_SCREEN :
+                        0(       GFXCLK)       70       60          1              3
+                        1(       SOCCLK)       10       60          0              0
+                        2(        MEMLK)       40       60          1              3
+  2   POWER_SAVING :
+                        0(       GFXCLK)       90       60          0              0
+  3          VIDEO :
+                        0(       GFXCLK)       70       60          0              0
+  4             VR :
+                        0(       GFXCLK)       70       90          0              0
+  5        COMPUTE :
+                        0(       GFXCLK)       30       60          0              6
+  6         CUSTOM :
+                        0(       GFXCLK)        0        0          0              0

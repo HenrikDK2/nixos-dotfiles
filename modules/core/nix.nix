@@ -16,9 +16,13 @@
     # The x86-64-v3 binary cache is added by nixos-x86-64-v3-repo's module.
   };
 
-  # Unattended Nix work runs in background.slice (maintenance.nix); builds
-  # started by hand (nix build, nix shell) don't compete with the desktop or
-  # a game either. The I/O class only matters on SATA disks.
+  # Unattended Nix work runs in background.slice (maintenance.nix). Builds
+  # started by hand run in nix-daemon's cgroup, which GameBoost puts in a
+  # top-level builds.slice; that competes with the desktop's user.slice at
+  # equal weight: SCHED_BATCH only yields to other tasks in the same cgroup,
+  # not across slices. During a game, GameBoost sets CPUWeight=idle on
+  # builds.slice, so builds get only the CPU time the game leaves free. The
+  # I/O class only matters on SATA disks.
   nix.daemonCPUSchedPolicy = "batch";
   nix.daemonIOSchedClass = "idle";
 

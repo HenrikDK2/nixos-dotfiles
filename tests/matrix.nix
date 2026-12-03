@@ -43,6 +43,8 @@ let
   hasFile = pred: cfg: user: any pred (homeFiles cfg user);
   autostart = cfg: user: key: hasFile (f: f == ".config/autostart/${key}.desktop") cfg user;
   userUnit = cfg: user: name: (hm cfg user).systemd.user.services ? ${name};
+  gbEnv = cfg: name: cfg.systemd.services.gameboost.environment.${name} or "";
+  gbExec = cfg: toString cfg.systemd.services.gameboost.serviceConfig.ExecStart;
 
   # Each case: the settings it applies and named checks on the result.
   all = {
@@ -63,6 +65,34 @@ let
         lact = cfg.services.lact.enable;
         amd-audio-off = elem "amdgpu.audio=0" cfg.boot.kernelParams;
         no-gpu-warning = !any (hasInfix "no GPU driver") cfg.warnings;
+        gameboost-desktop = gbEnv cfg "GAMEBOOST_DESKTOP" == "plasma";
+        gameboost-pmqos = gbEnv cfg "GAMEBOOST_PMQOS" == (if cfg.latency.gamePmQos.enable then "1" else "0");
+        gameboost-direct-exec = hasInfix "gameboostd" (gbExec cfg) && hasInfix "reaper SteamLaunch" (gbExec cfg);
+        gameboost-patterns-checked = any (d: (d.name or "") == "gameboost-patterns-check") cfg.system.checks;
+        gameboost-hold-part-of = elem "gameboost.service" cfg.systemd.services.gameboost-hold.partOf;
+        gameboost-no-conflicts = !any (hasInfix "GameBoost:") cfg.warnings;
+        # exit.sh's deadline and kill escalation fit in the stop timeout; its
+        # records survive a restart; the crash path resets its priority.
+        gameboost-stop = let sc = cfg.systemd.services.gameboost.serviceConfig; in
+          sc.TimeoutStopSec == "15s" && sc.RuntimeDirectoryPreserve == "yes"
+          && hasInfix "gameboostd -R " sc.ExecStopPost && !(sc ? CPUWeight) && !(sc ? IOWeight);
+        gameboost-resume = elem "suspend.target" cfg.systemd.services.gameboost-resume.wantedBy;
+        gameboost-ac = hasInfix "SIGUSR2" cfg.systemd.services.gameboost-ac.serviceConfig.ExecStart
+          && hasInfix "gameboost-ac.service" cfg.services.udev.extraRules;
+        gameboost-hold-released = cfg.systemd.services.gameboost-hold.serviceConfig.SuccessExitStatus == "3";
+        # Game mode's targets; printing follows the idle one, which only
+        # gameboost.service starts (a switch must not pull it in mid-game).
+        gameboost-targets = elem "gameboost-idle.target" cfg.systemd.targets.gameboost-game.conflicts
+          && cfg.systemd.targets.gameboost-idle.wantedBy == [ ]
+          && hasInfix "gameboost-idle.target" cfg.systemd.services.gameboost.serviceConfig.ExecStartPre
+          && (!cfg.services.printing.enable
+              || (elem "gameboost-idle.target" cfg.systemd.sockets.cups.partOf
+                  && cfg.systemd.sockets.cups.wantedBy == [ "gameboost-idle.target" ]));
+        # Nix builds in a top-level slice GameBoost can demote.
+        gameboost-builds-slice = cfg.systemd.services.nix-daemon.serviceConfig.Slice == "builds.slice";
+        gameboost-inhibit = cfg.systemd.services."gameboost-inhibit@".serviceConfig.User == "%i"
+          && elem "gameboost.service" cfg.systemd.services."gameboost-inhibit@".partOf;
+        no-gamemode = !cfg.programs.gamemode.enable;
       };
     };
 
@@ -136,6 +166,7 @@ let
         no-amd = !elem "amdgpu.msi=1" cfg.boot.kernelParams;
         lact = cfg.services.lact.enable;
         ac-only-autostart = hasFile (hasInfix "ac.conf") cfg "tester";
+        gameboost-pmqos = gbEnv cfg "GAMEBOOST_PMQOS" == (if cfg.latency.gamePmQos.enable then "1" else "0");
       };
     };
 
@@ -154,6 +185,13 @@ let
         no-lact = !cfg.services.lact.enable;
         no-nvidia = !elem "nvidia" cfg.services.xserver.videoDrivers;
         no-amd-audio-param = !elem "amdgpu.audio=0" cfg.boot.kernelParams;
+      };
+    };
+
+    gameboost-conflict = {
+      modules = [ desktopAmd { programs.gamemode.enable = true; } ];
+      checks = cfg: {
+        warns = any (hasInfix "GameBoost: programs.gamemode.enable") cfg.warnings;
       };
     };
 
