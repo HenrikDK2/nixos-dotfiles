@@ -78,6 +78,17 @@ in
       description = "Users of this system, by login name.";
     };
 
+    display.scale = mkOption {
+      type = types.nullOr (types.numbers.between 0.5 4.0);
+      default = null;
+      example = 1.25;
+      description = ''
+        Display scale for every monitor. By default it is worked out at login
+        from each monitor's native width, linearly: 2560 px wide (and
+        narrower) is 1.0, 5120 px is 1.15.
+      '';
+    };
+
     hardware = {
       formFactor = mkOption {
         type = types.enum [ "desktop" "laptop" ];

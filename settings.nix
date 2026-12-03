@@ -4,6 +4,10 @@
   # "plasma" or "cosmic"
   desktop = "plasma";
 
+  # Wallpapers are cropped to the monitor and the scale follows its width
+  # (2560 px: 1.0, 5120 px: 1.15). To use one fixed scale instead:
+  # display.scale = 1.25;
+
   users.henrik = {
     # Only for the first login, when the account is created; set your own
     # password with `passwd` afterwards.
