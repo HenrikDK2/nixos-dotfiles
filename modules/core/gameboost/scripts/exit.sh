@@ -187,21 +187,31 @@ thaw_maintenance() {
     systemctl thaw background.slice 2>/dev/null
 }
 
-# Load again exactly the KWin effects and kded modules start.sh unloaded. If
-# the session is gone, the calls fail, which is harmless: the next login
-# loads everything anyway.
+# Undo exactly what start.sh's trim_desktop recorded: load again the KWin
+# effects and kded modules it unloaded (only under Plasma: elsewhere there is
+# no KWin to answer, and each call would wait out its timeout), and put
+# cosmic-comp back at its previous nice value, every thread. If the session is
+# gone, the calls fail, which is harmless: the next login loads everything
+# anyway. A PID that is no longer cosmic-comp (the compositor restarted) is
+# skipped: the new one started at its normal priority.
 restore_desktop() {
-    local uid gid kind name
+    local uid gid kind name value plasma=0 t tids
+    [[ ${GAMEBOOST_DESKTOP-} == plasma ]] && plasma=1
     # Waits for a trim_desktop that is still running (see start.sh).
     exec 8> "$DESKTOP.lock"
     flock 8
     [ -f "$DESKTOP" ] || return 0
     {
         read -r uid gid
-        while read -r kind name; do
+        while read -r kind name value; do
             case $kind in
-                effect) as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$name" ;;
-                kded) as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadModule s "$name" ;;
+                effect) ((plasma)) && as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$name" ;;
+                kded) ((plasma)) && as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadModule s "$name" ;;
+                nice)
+                    IFS= read -r t < "/proc/$name/comm" && [[ $t == cosmic-comp ]] || continue
+                    tids=()
+                    for t in /proc/"$name"/task/*; do tids+=("${t##*/}"); done
+                    renice -n "$value" -p "${tids[@]}" ;;
             esac >/dev/null 2>&1
         done
     } < "$DESKTOP"
