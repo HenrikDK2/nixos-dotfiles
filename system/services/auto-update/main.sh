@@ -71,6 +71,15 @@ if ! nix flake update --flake "$flake"; then
   exit 255
 fi
 
+# ---------- Skip if nothing changed since the last successful upgrade ----------
+# An identical flake.lock would only rebuild the same system. The copy is
+# saved by postStart (default.nix), only after a successful upgrade.
+if cmp -s "$flake/flake.lock" /var/lib/nixos-upgrade.lock; then
+  echo "Inputs unchanged since the last upgrade; skipping."
+  schedule_check $((EPOCHSECONDS + gate_min_age))
+  exit 1
+fi
+
 # ---------- Commit updated flake.lock ----------
 # Skip only if something OTHER than flake.lock is staged, so a leftover
 # staged flake.lock (e.g. from an earlier failed commit) can't block us.

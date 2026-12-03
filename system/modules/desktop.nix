@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ lib, pkgs, helpers, ... }:
 
 let
   # nixpkgs deletes KDE's service cache (ksycoca) at every login (twice) and
@@ -31,11 +31,59 @@ in
   #   title bar to feed.
   # - kaccess: only forwards X11 bell events to KWin, so old X11/XWayland
   #   apps ringing the terminal bell are now silent.
+  # - The document portal: exposes host files to Flatpak/Snap apps, and none
+  #   are installed. xdg-desktop-portal only logs "No document portal" once;
+  #   xdg-permission-store stays.
+  # - Baloo (indexing is off, it only ran its ExecCondition) and the login
+  #   sound.
+  # - The login splash: a QML process animating while the autostart apps load.
+  # - DrKonqi: core_pattern sends every dump to /dev/null (system-tuning), so
+  #   its journal scan, cleanup and Sentry path watch never find anything.
   systemd.user.services = {
     kunifiedpush-distributor.enable = false;
     plasma-gmenudbusmenuproxy.enable = false;
     plasma-kaccess.enable = false;
+    xdg-document-portal.enable = false;
+    kde-baloo.enable = false;
+    plasma-startupsound.enable = false;
+    plasma-ksplash.enable = false;
+    drkonqi-coredump-pickup.enable = false;
+    # plasma-core.target wants it directly, so the timer mask alone isn't enough.
+    drkonqi-coredump-cleanup.enable = false;
+
+    # Fewer fragmented glibc arenas in the two long-lived Plasma daemons. The
+    # units ship in share/systemd/user; asDropin keeps NixOS from writing a
+    # full unit that would shadow them.
+    plasma-plasmashell = {
+      overrideStrategy = "asDropin";
+      enableDefaultPath = false;
+      environment.MALLOC_ARENA_MAX = "2";
+    };
+    plasma-kded6 = {
+      overrideStrategy = "asDropin";
+      enableDefaultPath = false;
+      environment.MALLOC_ARENA_MAX = "2";
+    };
   };
+  systemd.user.sockets.drkonqi-coredump-launcher.enable = false;
+  systemd.user.paths.drkonqi-sentry-postman.enable = false;
+  systemd.user.timers = {
+    drkonqi-sentry-postman.enable = false;
+    drkonqi-coredump-cleanup.enable = false;
+  };
+
+  # No dump is ever written (see above), so its socket only sits armed.
+  systemd.coredump.enable = false;
+
+  # lactd is in systemd.packages, so this becomes a drop-in by itself.
+  systemd.services.lactd.environment.MALLOC_ARENA_MAX = "2";
+
+  # Discord's TTS pulls in speech-dispatcher. Only the wrapper changes, and
+  # Discord is unfree, so it's assembled locally from the binary tarball
+  # anyway. Home Manager uses the global pkgs, so it gets this one too.
+  nixpkgs.overlays = [
+    (final: prev: { discord = prev.discord.override { withTTS = false; }; })
+  ];
 
   services = {
     xserver = {
@@ -44,6 +92,12 @@ in
     };
 
     printing.enable = true;
+    # Under systemd, socket-activated cupsd only exits when idle with the web
+    # interface (localhost:631) off.
+    printing.webInterface = false;
+    # cupsd turns colord on; KWin does display ICC itself, and colord-kde's
+    # kded module is X11-only.
+    colord.enable = false;
     lact.enable = true;
     geoclue2.enable = false;
 
@@ -52,9 +106,35 @@ in
     orca.enable = false;
     speechd.enable = false;
 
+    # HID peripherals report their battery by uevent; nothing to poll on a
+    # desktop.
+    upower.noPollBatteries = lib.mkIf (!helpers.isLaptop) true;
+
     desktopManager.plasma6.enable = true;
+    # No Qt5 apps installed.
+    desktopManager.plasma6.enableQt5Integration = false;
     displayManager.plasma-login-manager.enable = true;
   };
+
+  # plasma-workspace's kde-portals.conf has Settings=kde;gtk;, which keeps the
+  # GTK portal (GTK3 + dconf) running all session. Same file with KDE only;
+  # host GTK apps read kde-gtk-config's settings.ini anyway.
+  xdg.portal.config.kde = {
+    default = "kde";
+    "org.freedesktop.impl.portal.Settings" = "kde";
+    "org.freedesktop.impl.portal.Secret" = "kwallet";
+    "org.freedesktop.impl.portal.Notification" = "plasmanotify";
+  };
+
+  # The defaults add unifont, Noto CJK serif, FreeFont and TeX Gyre on top of
+  # Plasma's Noto, and every GUI process sorts the whole set for fallback.
+  fonts.enableDefaultPackages = false;
+  fonts.packages = with pkgs; [
+    dejavu_fonts
+    liberation_ttf
+    noto-fonts-cjk-sans
+    noto-fonts-color-emoji
+  ];
 
   programs.appimage = {
     enable = true;
@@ -102,6 +182,8 @@ in
       khelpcenter
       plasma-keyboard
       qtvirtualkeyboard
+      # Firefox has no native-messaging host for it; Firefox's own MPRIS stays.
+      plasma-browser-integration
     ];
   };
 }

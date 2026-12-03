@@ -12,7 +12,7 @@ let
   upgradeGate = pkgs.writeShellApplication {
     name = "nixos-upgrade-gate";
     bashOptions = [ ];
-    runtimeInputs = [ pkgs.coreutils pkgs.nix pkgs.git pkgs.systemd ];
+    runtimeInputs = [ pkgs.coreutils pkgs.diffutils pkgs.nix pkgs.git pkgs.systemd ];
     text = builtins.replaceStrings
       [ "@flakeDir@" ]
       [ flakeDir ]
@@ -74,10 +74,13 @@ in
 
     # No preStart: main.sh updates the flake, and only when an upgrade is due.
 
+    # The saved flake.lock lets main.sh skip a run whose inputs are identical.
+    # Saved only here, after a successful upgrade, so a failed one is retried.
     postStart = ''
       printf '%(%s)T\n' -1 > ${stamp}.tmp
       mv ${stamp}.tmp ${stamp}
       ${lib.getExe upgradeGate} schedule-next
+      cp ${flakeDir}/flake.lock /var/lib/nixos-upgrade.lock.tmp && mv /var/lib/nixos-upgrade.lock.tmp /var/lib/nixos-upgrade.lock
     '';
   };
 }
