@@ -1,5 +1,7 @@
 # GameBoost: plan for in-game adaptivity, a safe hook lifecycle, and declarative detection
 
+> **Revision (owner direction):** everything is fully automatic. There are no opt-in options, no per-game profiles and no manual control surface. Detection data (patterns, markers, the non-game AppId list) is built-in module data, not user settings. Every feature either detects the hardware or situation it needs and turns itself on, or it is rejected. As a result, Phase 4 (per-game profiles), P3.5 (control socket, `gameboostctl`, `gameboost-run`), the `GAMEBOOST=0` per-launch opt-out and game-only sched_ext were dropped. They are listed in §7.
+
 ## 1. Executive summary
 
 **What GameBoost does today**
@@ -12,7 +14,7 @@
 
 **Thesis.** Grow gameboostd into a small multiplexed supervisor, not a bigger script runner:
 
-1. One `poll()` loop over a signalfd (now including SIGCHLD and SIGUSR1/2), the proc connector (kept on during play), the game pidfd, an optional PSI trigger and an optional control socket.
+1. One `poll()` loop over a signalfd (now including SIGCHLD and SIGUSR1/2), the proc connector (kept on during play), the game pidfd and a PSI trigger (armed automatically when `/proc/pressure` exists).
 2. Explicit states: IDLE, PENDING, STORM, GAME, GRACE and EXITING. Hooks are serialized and supervised: process groups, deadlines, logged exit status, and no `start.sh` running alongside `exit.sh`.
 3. Every reaction during play goes through one single-flight hook, `adapt.sh`, which reuses start.sh's functions and its restore contract.
 4. Detection patterns become Nix options, checked at build time against a regression corpus.
@@ -98,8 +100,6 @@ PENDING and STORM keep today's semantics (map §2 C/D). STORM can now also happe
 | p[1] | proc connector socket (EXEC, plus COMM while Wine is watched) | IDLE, GRACE, EXITING, GAME (P2.2); not polled in PENDING/STORM, as today |
 | p[2] | game pidfd | GAME |
 | p[3] | `/proc/pressure/memory` trigger fd, POLLPRI | GAME, if enabled (P2.3) |
-| p[4] | control socket listener | optional (P3.5) |
-| p[5…] | control clients and registered pidfds | optional (P3.5) |
 
 Timeout = min(`next_due()`, `grace_until`, earliest hook deadline (only while a hook is alive), next follow-up deadline (GAME), adapt debounce). No wall-clock timers and no timer fds are needed. Everything folds into the existing `now_ms()`/`next_due()` style.
 
@@ -129,14 +129,14 @@ Timeout = min(`next_due()`, `grace_until`, earliest hook deadline (only while a 
 | `cups`, `frozen` | start.sh | exit.sh: each removed only after its restore |
 | `desktop` (header `uid gid kind`) | trim_desktop | restore_desktop |
 | `render` (`tid starttime oldslack`) | render picker | picker (repick or restart guard), exit.sh deletes it |
-| `session` (baseline counters) | start.sh | exit.sh summary (P6.2) |
+| `session` (baseline counters) | start.sh | exit.sh summary (P5.2) |
 | `profile` | start.sh (P4) | status.sh |
 
 ### 4.5 Footprint budget
 
 - **Idle:** fds are procfd, sigfd, the connector, and optionally the control listener. Wakeups: 0 (unchanged).
 - **During play:** wakeups come from exec batches (about 0.02-0.1/s on a quiet desktop), child exits (about 4-6 per game), 4 follow-up deadlines, 2 render repicks, and the PSI trigger only while memory is stalling (rate-limited to 1 action per 30 s).
-- **Code:** a few hundred more lines of C, a few KB of text. Target PSS ≤ 400 KB, enforced in P6.5.
+- **Code:** a few hundred more lines of C, a few KB of text. Target PSS ≤ 400 KB, enforced in P5.5.
 
 ---
 
@@ -200,9 +200,9 @@ These items have no behavioural change at runtime except the pattern fixes. They
 #### P0.3 Detection patterns as Nix options; exec gameboostd directly
 *Merges: detect-nix-options, profiles-nix-pattern-options.*
 
-- **Goal:** a bad pattern fails the build instead of putting the service into a Restart loop at boot. Users can extend patterns from `settings.nix`. Pattern edits no longer recompile the C. This closes resource-plan.md:41/:674.
+- **Goal:** a bad pattern fails the build instead of putting the service into a Restart loop at boot. Pattern edits no longer recompile the C. This closes resource-plan.md:41/:674.
 - **Design:**
-  - New file `modules/core/gameboost/options.nix` (imported through `modules/options.nix`): `dotfiles.gameboost.detect.{patterns, excludes, extraPatterns, extraExcludes}` as `listOf str`. The defaults are copied verbatim from main.sh:19-32 and :34-81.
+  - New file `modules/core/gameboost/patterns.nix`: plain lists `games` and `excludes`, copied from main.sh:19-32 and :34-81. This is built-in module data, **not** a `dotfiles.*` option and not a `settings.nix` key, so detection needs no configuration.
   - Slash tolerance in Nix: a bracket-aware `foldl'` over `lib.stringToCharacters`.
     - Outside brackets, `/` becomes `[/\]`.
     - **Inside brackets, `/` becomes `/\`** (adding the other separator to the class).
@@ -295,7 +295,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
     - after the kill, all of these are reverted;
     - after `kill -9` of gameboostd, ExecStopPost restores, the unit restarts and the game is re-detected;
     - a burst of about 5,000 execs logs `storm`, and a game started during it is detected within 25 s.
-  - Added later: relaunch race (P1.3), grace (P1.4), crash mid-exit (P1.6), late child (P2.2), budget (P6.5).
+  - Added later: relaunch race (P1.3), grace (P1.4), crash mid-exit (P1.6), late child (P2.2), budget (P5.5).
   - Out of scope: cpufreq, amdgpu, NVMe and PPD branches, which QEMU does not have.
 - **Cost:** CI/build time only.
 - **Rating:** impact high, effort L, risk low.
@@ -523,7 +523,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
   - At SCHED_IDLE under full saturation the boost can lag, which is the reason for the switch.
 - **Verify:**
   - VM: the fake game double-forks a child at +70 s that reparents to `systemd --user`. With the child launched under the reaper-like root, nice is -11 within 2 s. A new Thunderbird-named scope gets `cpu.idle=1`.
-  - P6.5 counts context switches.
+  - P5.5 counts context switches.
 - **Rating:** impact high, effort M-L, risk medium.
 
 #### P2.3 Memory-pressure trigger during play
@@ -609,7 +609,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
 
 ---
 
-### Phase 3: detection quality, identity and control
+### Phase 3: detection quality and identity
 
 #### P3.1 Game identity in the flag, the status and notifications
 *Merges: detect-game-identity (identity part), profiles-daemon-resolve §1, profiles-flag-identity, interop-notify-identity-actions, corrected.*
@@ -624,28 +624,25 @@ These items have no behavioural change at runtime except the pattern fixes. They
   - No action buttons.
 - **Rating:** impact low, effort S, risk low.
 
-#### P3.2 "Not a game" controls: AppId ignore list and per-launch opt-out
-*Merges: detect-game-identity deny list, profiles-appid-ignore, interop-steam-optout-env.*
+#### P3.2 Built-in "not a game" AppId list
+*Merges: detect-game-identity deny list, profiles-appid-ignore. Revised: no per-launch opt-out, no user list.*
 
-- **Goal:** let long-lived Steam apps that are not games (soundboards, tools, servers) stop holding game mode, the CUPS stop, the freeze and the upgrade deferral indefinitely (map bug 5).
+- **Goal:** stop long-lived Steam apps that are not games (Wallpaper Engine, soundboards, tools) from holding game mode, the CUPS stop, the freeze and the upgrade deferral indefinitely (map bug 5), with no user action.
 - **Design:**
-  - `-I id,id…`: a sorted `uint64` array searched with `bsearch`. Nix: `dotfiles.gameboost.detect.ignoreSteamAppIds` (**default `[]`**; SteamVR is a VR-game host and must not be ignored by default), plus every `games.<n>.mode = "ignore"` from P4.1.
+  - `-I id,id…`: a sorted `uint64` array searched with `bsearch`. The ids come from a built-in list in `patterns.nix`: known non-game Steam apps such as Wallpaper Engine (431960). SteamVR is a VR-game host and is **not** on the list. Only ids that were verified to launch through `reaper SteamLaunch` and stay resident go on it.
   - **Filter in `full_scan` only.** It builds the found set for entry and for `on_game_exit`'s rescan, and `check_pending` hits only trigger a scan. For each candidate: AppId from its cmdline, else `SteamGameId` from its environ. `SteamGameId` is inherited by the whole Steam launch tree, so the Proton/Wine `.exe` child of an ignored app is dropped too.
-  - Per-launch opt-out: `GAMEBOOST=0` in the environ, matched as NUL-anchored `\0GAMEBOOST=0\0` plus a check of the first entry. Read up to 64 KiB in chunks, since Proton environments can exceed 16 KiB.
-  - Add the exclusion `(^|[[:space:]])GAMEBOOST=0([[:space:]]|$)`, which catches the reaper when the launch option is written as `env GAMEBOOST=0 %command%`.
   - A 16-entry ring of `(tgid, starttime)` for ignored pids avoids re-reading environ on repeated scans.
-  - Document the working launch-option form in `modules/features/gaming/home/steam.nix` after it is verified on the machine (open question).
 - **Cost:** environ reads only for game hits during scans.
-- **Rating:** impact medium, effort M, risk low.
+- **Rating:** impact medium, effort S, risk low.
 
 #### P3.3 Environment markers for non-Steam launchers and AppImages
 *detect-env-markers.*
 
 - **Design:** only for a pending check that did **not** match on cmdline:
   1. `readlinkat(procfd, "PID/exe")`. Continue only if the target is outside `/nix/store/`, `/run/current-system/`, `/run/wrappers/` and `/usr/`. This keeps store builds and bwrap/pressure-vessel processes off the path.
-  2. One read of at most 16 KiB from `/proc/PID/environ`, then `memmem` for NUL-anchored markers from `-e` (Nix `detect.envMarkers`). Defaults:
+  2. One read of at most 16 KiB from `/proc/PID/environ`, then `memmem` for NUL-anchored markers from `-e` (a built-in list in `patterns.nix`). Defaults:
      - `APPIMAGE=`, whose **value** must match the game ERE (e.g. `/Games/…\.AppImage`). This fixes the dead AppImage event path: AppRun replaces the runtime by exec, and the forked FUSE child is never exec'd.
-     - `LUTRIS_GAME_UUID=` and `HEROIC_APP_NAME=`, only after verification on the machine.
+     - `LUTRIS_GAME_UUID=` and `HEROIC_APP_NAME=`, once a launch is checked to carry them.
      - Never `SteamGameId`/`SteamAppId` (fossilize_replay and Steam tools carry them). `GAMEID` is optional.
   3. A marker hit is still subject to the exclusions. `full_scan` applies the same test to non-matching processes that pass the exe gate, so the following scan includes the hit.
 - **Cost:** one readlink per non-matching exec; environ reads only past the gate. Builds from `$HOME` pass the gate, but the storm logic bounds that.
@@ -662,65 +659,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
   - Keep the 120 s cap and add no activity extension: COMM events are system-wide.
 - **Rating:** impact low, effort S, risk low.
 
-#### P3.5 Control socket, `gameboostctl`, `gameboost-run`
-*Merges: interop-ctl-socket, detect-manual-override, interop-gameboost-run.*
-
-- **Goal:** force-boost what the patterns miss, cancel a false positive, pause for A-B-B-A runs without stopping the service, and query status.
-- **Design:**
-  - **One mechanism.** The socket is chosen over SIGRTMIN plus polkit because connection-bound HOLD and PAUSE release themselves on disconnect, so a forgotten "on" cannot hold PM QoS, CUPS and the freeze.
-  - `gameboost.socket` with `ListenSequentialPacket=/run/gameboost-ctl.sock` and `SocketMode=0666`. The daemon reads `LISTEN_FDS`/`LISTEN_PID` by hand, without libsystemd; the pid survives because the daemon is exec'd directly.
-  - Verbs are single bytes in fixed-size datagrams:
-    - `STATUS`: mode, source, tracked pids, since, appid.
-    - `HOLD`: game mode lasts while the connection is open.
-    - `PAUSE`: suppress detection while the connection is open. It leaves game mode if active (through P1.3) and re-arms (listen, then scan) on disconnect.
-    - `REGISTER`: a pidfd via `SCM_RIGHTS`.
-    - `SUPPRESS`: leave game mode and ignore the current tracked tree until its pidfd becomes readable. Hits whose tgid is the suppressed one, or whose ppid chain reaches it within 8 hops, are ignored.
-  - Authorization (`SO_PEERCRED`): uid 0 may do everything. `REGISTER` requires the target's `/proc/<pid>` owner to equal the peer uid; resolve the pid from `/proc/self/fdinfo/<fd>` `Pid:`, then check `pidfd_send_signal(fd, 0)` after the stat. `HOLD`, `PAUSE` and `SUPPRESS` require `STATE=active` in `/run/systemd/users/<uid>`.
-  - Caps: 8 clients, 16 pidfds. Use `MSG_NOSIGNAL` on sends.
-  - Leave condition: auto-tracked pid alive, **or** any registered pidfd alive, **or** any HOLD open.
-  - A `REGISTER` during game mode queues an adapt `tree PID` (the per-tree boost only, not the system-wide steps). A pid already in the tree is a no-op.
-  - `gameboostctl {status | hold [-- cmd] | pause [-- cmd] | off}` and `gameboost-run CMD…` are tiny libc-only binaries. `gameboost-run` sends REGISTER with `pidfd_open(getpid())`, waits at most 200 ms for the ack, then `execvp`s whether or not the daemon answered. **No `gamemoderun` alias.**
-  - Document that the wrapped command must be the long-lived process.
-- **Cost:** a listening socket has no wakeups. One wakeup per client message.
-- **Risks:** a new root-facing input surface. Keep the protocol fixed-size, the authorization strict and the limits small. Prerequisite: P1.3, so HOLD and PAUSE cannot trigger B1.
-- **Rating:** impact medium, effort M, risk medium.
-
----
-
-### Phase 4: opt-in per-game profiles
-
-Automatic remains the default (latency.md:3). With `games = {}` the fingerprint must not change.
-
-#### P4.1 Narrow schema
-*profiles-schema, narrowed.*
-
-- `dotfiles.gameboost.games = attrsOf (submodule { match = { appIds = listOf ints.unsigned; exe = listOf str; }; mode = enum ["full" "ignore"]; skip = listOf (enum ["renice" "renderSlice" "storage" "cpu" "gpu" "pmqos" "cups" "freeze" "deprioritize" "reclaim" "steamPageout" "desktopTrim"]); })`.
-- Global `dotfiles.gameboost.skip` uses the same enum.
-- **No numeric tunables** until a measurement justifies one.
-- Assertions: AppIds unique across games, names match `^[a-z0-9-]+$`, exe EREs validated by the P0.3 `-n` check.
-- Add a latency.md note: an optional escape hatch, not a requirement.
-- **Rating:** impact medium, effort M, risk medium.
-
-#### P4.2 Resolution in start.sh, ignore in the daemon
-*profiles-daemon-resolve, corrected.*
-
-- The generated `gameboost-profiles/select.sh` is a separate derivation and defines `profile_for APPID CMDLINE…`: a bash `case` on appid, then `[[ =~ ]]` on the exe patterns. It sets `GB_SKIP_*` and `GB_PROFILE`.
-- start.sh reads the appid from the flag; the daemon writes it before spawning.
-- The daemon only enforces `mode = "ignore"`: those AppIds go to `-I` (P3.2) and those exe EREs go to the exclusions.
-- **Rating:** impact medium, effort S, risk low.
-
-#### P4.3 Gate start.sh steps
-*profiles-hook-knobs, corrected, plus the gpu skip from profiles-gpu-profile.*
-
-- start.sh: `. "${GAMEBOOST_PROFILE_SELECT:-$pkg/select.sh}" 2>/dev/null || :`. Each step in `main` becomes `((GB_SKIP_X)) || step`. Defaults reproduce today's behaviour. Booleans only.
-- start.sh writes `/run/gameboost/profile` (name and skipped steps). status.sh shows it.
-- exit.sh is already profile-agnostic after P1.6.
-- `gpu` in `skip` is the "keep LACT/driver auto-switching" option. Document that LACT's own profile switching should stay off if GameBoost manages the profile.
-- **Rating:** impact medium, effort M, risk medium.
-
----
-
-### Phase 5: system policy during play
+### Phase 4: system policy during play
 
 These are hook-side tweaks, independent of each other unless noted. They share one helper in `session.sh`:
 
@@ -731,7 +670,7 @@ uunit_prop()  { systemctl --user -M "$1@" set-property --runtime "${@:2}"; }    
 
 Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`, `MemoryLow=`) and run **unconditionally** in exit.sh, so a lost record heals at the next exit. Runtime drop-ins also vanish at reboot or logout. Never use `systemctl revert`.
 
-#### P5.1 Demote nix-daemon builds while a game runs
+#### P4.1 Demote nix-daemon builds while a game runs
 *sched-nix-daemon-idle.*
 
 - start.sh, next to `deprioritize_background`: `unit_prop nix-daemon.service CPUWeight=idle` (systemd ≥ 252 maps this to `cpu.idle=1`). exit.sh: `unit_prop nix-daemon.service CPUWeight=`.
@@ -741,14 +680,14 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 - Lock-holding risk is the same as the existing freeze; cpu.idle still gets a small weight and does not starve indefinitely.
 - **Rating:** impact medium, effort S, risk low.
 
-#### P5.2 Unit properties instead of raw cgroupfs writes for app weights
+#### P4.2 Unit properties instead of raw cgroupfs writes for app weights
 *sched-unitprops-not-cgroupfs.*
 
 - **First verify** whether `systemctl --user daemon-reload` mid-game resets a raw-written `cpu.idle`. If it does not, this item is low priority.
 - If it does: for the Thunderbird/qBittorrent scopes, `uunit_prop <user> <unit> CPUWeight=idle`, with the unit name taken from the last path component. Record `user unit` in a records file and reset with `CPUWeight=` at exit. Keep the raw write as the fallback when the user manager is unreachable.
 - **Rating:** impact low, effort S, risk low.
 
-#### P5.3 The game tree in its own transient scope
+#### P4.3 The game tree in its own transient scope
 *sched-game-scope.*
 
 - **Keep** renice and ionice (the only measured result: start.sh:318-320).
@@ -764,34 +703,24 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 - **Verify:** `/proc/PID/cgroup`, Steam still shows Running, the Stop button still works, and pressure-vessel's cgroup view, for both a Proton and a native game.
 - **Rating:** impact medium, effort M, risk medium.
 
-#### P5.4 Background work off the V-Cache CCD
-*sched-bg-cpuset-topology. Opt-in, default off.*
+#### P4.4 Background work off the V-Cache CCD
+*sched-bg-cpuset-topology. Automatic: acts only on hardware where it applies.*
 
-- Option `latency.gameBackgroundCpus`. Act only if `/sys/bus/platform/drivers/amd_x3d_vcache/*` exists **and** there are at least 2 distinct `cache/index3/shared_cpu_list` values. Background set = the L3 domain with the smaller `index3/size` (the frequency CCD).
-- `unit_prop nix-daemon.service AllowedCPUs=<set>` and the same for `background.slice`. `system.slice` only via a sub-option. Never `user.slice`. exit.sh resets with `AllowedCPUs=`.
-- Check `lscpu -e` first. This does nothing on single-CCD parts.
+- No option. Act only if `/sys/bus/platform/drivers/amd_x3d_vcache/*` exists **and** there are at least 2 distinct `cache/index3/shared_cpu_list` values. Background set = the L3 domain with the smaller `index3/size` (the frequency CCD).
+- `unit_prop nix-daemon.service AllowedCPUs=<set>` and the same for `background.slice`. Never `system.slice` or `user.slice`. exit.sh resets with `AllowedCPUs=`.
+- This does nothing on single-CCD or non-X3D parts, so it is safe to ship enabled everywhere.
 - **Rating:** impact low, effort M, risk low.
 
-#### P5.5 Game-only sched_ext
-*sched-scx-game-only. Opt-in.*
-
-- `latency.scx.gameOnly` asserts `scx.enable` and enables `services.scx-loader` without `default_sched`.
-- start.sh, in the background after the boost: `busctl --timeout=5 call org.scx.Loader /org/scx/Loader org.scx.Loader StartScheduler su scx_lavd 1`.
-- exit.sh: if `GAMEBOOST_SCX_GAMEONLY=1` and `CurrentScheduler` is non-empty, call `StopScheduler`, marker or not.
-- The render-slice skip (start.sh:336-337) applies naturally.
-- Document that SCHED_IDLE, `cpu.idle` and `cpu.weight` are honoured only if the BPF scheduler implements them. That affects the daemon, the reclaim subshells, background.slice and P5.1; check it for lavd 1.1.4.
-- **Rating:** impact low, effort M, risk low.
-
-#### P5.6 `vm.watermark_scale_factor` during play
+#### P4.6 `vm.watermark_scale_factor` during play
 *hw-watermark-headroom.*
 
-- `latency.gameWatermarkScale` (int or null, default null; suggested 125). Passed as `GAMEBOOST_WSF`. start.sh `set_saved /proc/sys/vm/watermark_scale_factor` next to `stop_cups`. exit.sh restores it in an unconditional group (P1.8 compare-and-restore).
-- P1.6 makes an interrupted restore recoverable, which answers the verifier's concern about a value left set. The permanent-sysctl alternative is an open question.
+- No option: a fixed value (125) in start.sh. It ships only if the A-B-B-A measurement below shows fewer direct-reclaim stalls; otherwise the item is dropped. start.sh `set_saved /proc/sys/vm/watermark_scale_factor` next to `stop_cups`. exit.sh restores it in an unconditional group (P1.8 compare-and-restore).
+- P1.6 makes an interrupted restore recoverable, which answers the verifier's concern about a value left set.
 - Measure A-B-B-A with `pgscan_direct` against `pgscan_kswapd` and `allocstall_*`.
 - **Rating:** impact low, effort S, risk low.
 
-#### P5.7 MemoryLow on the game's cgroup chain
-*hw-game-memory-low. Opt-in, default off.*
+#### P4.7 MemoryLow on the game's cgroup chain
+*hw-game-memory-low. Automatic; ships only if the measurement below shows a benefit.*
 
 - At +60 s (an adapt verb), set `MemoryLow = min(memory.current × 1.1, 50% MemTotal)` on the game unit and `app.slice` (user manager), and on `user@UID.service`, `user-UID.slice` and `user.slice` (system manager). Set the ancestors to the sum.
 - Document the correct `memory_recursiveprot` semantics: unclaimed parent protection is distributed to children in proportion to usage, so the extra 10% leaks to siblings. That is harmless, and memory.low is best effort.
@@ -799,42 +728,42 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 - Measure with pgscan/pgsteal in the game's `memory.stat` under a memory hog.
 - **Rating:** impact low, effort M, risk medium.
 
-#### P5.8 OOM bias toward keeping the game
+#### P4.8 OOM bias toward keeping the game
 *crit-oom-protect-game.*
 
-- In the per-pid boost loop: if `/proc/PID/oom_score_adj` is 0, write `-100`. Never overwrite non-zero values (CEF and Chromium children set their own). No restore. Option `latency.gameOomProtect`, default on.
+- In the per-pid boost loop: if `/proc/PID/oom_score_adj` is 0, write `-100`. Never overwrite non-zero values (CEF and Chromium children set their own). No restore. No option: always on.
 - Document that the compositor is not protected, so values far below -100 risk killing the session first.
 - **Rating:** impact low, effort S, risk medium.
 
-#### P5.9 Session holds: notification DND and idle inhibit
+#### P4.9 Session holds: notification DND and idle inhibit
 *Merges: hw-idle-inhibit, interop-session-inhibits.*
 
-- **Step 1 (config only):** Plasma's automatic Do-Not-Disturb for fullscreen apps through plasma-manager, after verifying the key on Plasma 6.8.3.
-- **Step 2 (only if a test shows that controller-only play still dims, locks or suspends):** `gameboost-inhibit@.service` with `User=%i`, `Type=notify`, `TimeoutStartSec=5s`, `PartOf=gameboost.service`, hardened like hold (no capabilities, `RestrictAddressFamilies=AF_UNIX`), and `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%i/bus`.
+- **Step 1 (config only):** Plasma's automatic Do-Not-Disturb for fullscreen apps through plasma-manager, after checking the key exists on Plasma 6.8.3.
+- **Step 2 (automatic idle inhibit during game mode, so controller-only play never dims, locks or suspends):** `gameboost-inhibit@.service` with `User=%i`, `Type=notify`, `TimeoutStartSec=5s`, `PartOf=gameboost.service`, hardened like hold (no capabilities, `RestrictAddressFamilies=AF_UNIX`), and `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%i/bus`.
   - The helper (about 60 lines, modelled on `gameboost-hold.c`) calls `org.freedesktop.ScreenSaver.Inhibit("GameBoost","Game running")` and, on Plasma, `org.freedesktop.PowerManagement.Inhibition.Inhibit`, which also blocks idle suspend. Method timeout 2 s, then `READY=1` and `sigwait`. Release happens on disconnect.
   - start.sh: `systemctl start --no-block gameboost-inhibit@<uid>` in the background block next to `trim_desktop` (uid from `/proc/$1`, uid ≥ 1000, Plasma only). exit.sh: `stop --no-block`.
-  - Separate option, default off. Document that the screen will not lock during game mode, and that a lingering false positive (bug 5, see P3.2) keeps it on.
+  - No option. Document that the screen does not lock during game mode; P3.2 and P1.4 keep false positives short.
 - **Rating:** impact medium, effort S, risk low.
 
-#### P5.10 Game mode as systemd targets
+#### P4.10 Game mode as systemd targets
 *interop-systemd-targets.*
 
 - `gameboost-game.target` (`Conflicts=gameboost-idle.target`, `RefuseManualStart=yes`) and `gameboost-idle.target` (`WantedBy=multi-user.target`).
 - start.sh: `systemctl start --no-block gameboost-game.target` next to `stop_cups`. exit.sh **and** ExecStopPost: always start `idle.target` with `--no-block` (it fails harmlessly during shutdown).
-- Option `dotfiles.gameboost.pauseDuringGames` generates `partOf` and `wantedBy` drop-ins for idle.target. Document that listed units also start at boot and restart after every game, and that socket-activated services must list the `.socket`.
+- A built-in list in the gameboost module (CUPS first) generates `partOf` and `wantedBy` drop-ins for idle.target. It is not a user option. Document that listed units also start at boot and restart after every game, and that socket-activated services must list the `.socket`.
 - Migrate CUPS to it. Hold, pmqos and the freeze stay as they are: hold relies on a failing `systemctl start` to fall back, and the slice is frozen, not stopped.
 - Requires P1.3, otherwise the exit's idle start can be queued after the next game's game start.
 - **Rating:** impact low, effort S, risk low.
 
 ---
 
-### Phase 6: observability and restore engine v2
+### Phase 5: observability and restore engine v2
 
-#### P6.1 Hook-side structured logging
+#### P5.1 Hook-side structured logging
 - Done in P1.8 (write failures and summary lines) and P1.1 (daemon priorities and session tag). Here: add `<4>` warnings when the hold start fails and when pmqos fails to start.
 - **Rating:** impact medium, effort S, risk low.
 
-#### P6.2 Per-game session record
+#### P5.2 Per-game session record
 *robust-session-record.*
 
 - At entry, start.sh writes `/run/gameboost/session`: `/proc/uptime`, the game cgroup's `cpu.stat` `usage_usec` and `throttled_usec`, the `total=` of `/proc/pressure/{cpu,memory,io}`, and `/proc/vmstat` `pswpin`/`pswpout`.
@@ -843,7 +772,7 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 - No history file.
 - **Rating:** impact low, effort S, risk low.
 
-#### P6.3 `gameboost-status` completeness and `--verify`
+#### P5.3 `gameboost-status` completeness and `--verify`
 *robust-status-json-verify.*
 
 - `exec 3<"$flag" 2>/dev/null || { echo idle; exit 0; }` fixes the errexit race.
@@ -852,7 +781,7 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 - `--json` only once a consumer exists (the VM test).
 - **Rating:** impact low, effort S, risk low.
 
-#### P6.4 Typed undo journal
+#### P5.4 Typed undo journal
 *crit-typed-undo-journal.*
 
 - Only after P0.7 can run start.sh and exit.sh against a fake sysfs tree.
@@ -863,7 +792,7 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 - Value grows with the number of P5 tweaks.
 - **Rating:** impact medium, effort L, risk medium.
 
-#### P6.5 Footprint budget in the VM test
+#### P5.5 Footprint budget in the VM test
 *crit-footprint-budget-test.*
 
 - **Idle:** stop the test VM's timers, then gameboostd's `voluntary_ctxt_switches` over 30 s must be ≤ 2 + 2 × the exec bursts the test triggers.
@@ -894,15 +823,13 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 | P1.5 | Rebase on switch; render marker | 1 | medium | S | low | P1.2 (P1.6 for the marker) |
 | P1.8 | Compare-and-restore, STATE v1, logged failures | 1 | medium | S | low | — |
 | P2.3 | PSI memory trigger → targeted reclaim | 2 | medium | S | low | P2.1 |
-| P3.2 | AppId ignore list + `GAMEBOOST=0` opt-out | 3 | medium | M | low | P3.1 |
+| P3.2 | Built-in non-game AppId list | 3 | medium | S | low | P3.1 |
 | P3.3 | Env markers (AppImage, Heroic/Lutris) | 3 | medium | M | medium | — |
-| P3.5 | Control socket, gameboostctl, gameboost-run | 3 | medium | M | medium | P1.3 |
-| P4.1-4.3 | Opt-in per-game skips / ignore | 4 | medium | M | medium | P0.3, P3.2 |
-| P5.1 | nix-daemon cpu.idle during play | 5 | medium | S | low | — |
-| P5.3 | Game transient scope | 5 | medium | M | medium | — |
-| P5.9 | DND config / idle inhibit helper | 5 | medium | S | low | — |
-| P6.1 | Hook-side structured logging | 6 | medium | S | low | P1.8 |
-| P6.4 | Typed undo journal | 6 | medium | L | medium | P1.6, P1.8, P0.7 |
+| P4.1 | nix-daemon cpu.idle during play | 4 | medium | S | low | — |
+| P4.3 | Game transient scope | 4 | medium | M | medium | — |
+| P4.9 | DND config / idle inhibit helper | 4 | medium | S | low | — |
+| P5.1 | Hook-side structured logging | 5 | medium | S | low | P1.8 |
+| P5.4 | Typed undo journal | 5 | medium | L | medium | P1.6, P1.8, P0.7 |
 | P0.1 | Shellcheck + `-Wextra` in build; signalfd check | 0 | low | S | low | — |
 | P0.5 | Conflict warnings + matrix checks | 0 | low | S | low | — |
 | P1.7 | Scoped lingering-process cleanup | 1 | low | S | low | — |
@@ -912,16 +839,15 @@ Restores always use an **empty-assignment reset** (`CPUWeight=`, `AllowedCPUs=`,
 | P2.7 | gameboost-hold release detection | 2 | low | S | low | — |
 | P3.1 | Game identity in flag/status/notify | 3 | low | S | low | — |
 | P3.4 | Wine watch robustness | 3 | low | S | low | — |
-| P5.2 | Unit properties for app weights | 5 | low | S | low | verify first |
-| P5.4 | X3D background AllowedCPUs (opt-in) | 5 | low | M | low | — |
-| P5.5 | Game-only scx (opt-in) | 5 | low | M | low | — |
-| P5.6 | watermark_scale_factor during play | 5 | low | S | low | P1.8 |
-| P5.7 | MemoryLow on game chain (opt-in) | 5 | low | M | medium | — |
-| P5.8 | oom_score_adj -100 | 5 | low | S | medium | — |
-| P5.10 | game/idle systemd targets | 5 | low | S | low | P1.3 |
-| P6.2 | Per-game session record | 6 | low | S | low | P6.1 |
-| P6.3 | status completeness + `--verify` | 6 | low | S | low | P1.8 |
-| P6.5 | Footprint budget test | 6 | low | S | low | P0.7 |
+| P4.2 | Unit properties for app weights | 4 | low | S | low | verify first |
+| P4.4 | X3D background AllowedCPUs (auto-detected) | 4 | low | M | low | — |
+| P4.6 | watermark_scale_factor during play | 4 | low | S | low | P1.8 |
+| P4.7 | MemoryLow on game chain (measure first) | 4 | low | M | medium | — |
+| P4.8 | oom_score_adj -100 | 4 | low | S | medium | — |
+| P4.10 | game/idle systemd targets | 4 | low | S | low | P1.3 |
+| P5.2 | Per-game session record | 5 | low | S | low | P5.1 |
+| P5.3 | status completeness + `--verify` | 5 | low | S | low | P1.8 |
+| P5.5 | Footprint budget test | 5 | low | S | low | P0.7 |
 
 Suggested PR order:
 1. P0.1, P0.2+P0.4, P0.3, P0.6, P0.5
@@ -930,13 +856,22 @@ Suggested PR order:
 4. P1.6+P1.3+P1.4
 5. P1.8, P1.5, P1.7
 6. P2.1, then P2.2, P2.3, P2.4, P2.7, P2.6
-7. Phases 3-6, picked by owner priority. P5.1 can land any time after P1.6.
+7. Phases 3-5, in priority order. P4.1 can land any time after P1.6.
 
 ---
 
 ## 7. Rejected ideas
 
-- **CPU-pressure trigger to demote background CPU hogs started during play.** The premise overstates the problem: app.slice siblings already lose to the game's cpu.weight of 1000 against a default of 100 (start.sh:290-299). The real cross-slice case, nix-daemon, is covered by P5.1.
+**Dropped by owner direction (fully automatic, no per-game configuration):**
+
+- **Opt-in per-game profiles** (old Phase 4: a `games.<n>` schema, skip lists, generated `select.sh`). These are manual per-game configuration.
+- **Control socket, `gameboostctl` and `gameboost-run`** (old P3.5). A manual control surface. Missed games are fixed in the built-in patterns and markers; false positives in the built-in exclusions and the non-game AppId list.
+- **`GAMEBOOST=0` per-launch opt-out** (from old P3.2). A manual per-game launch option.
+- **Game-only sched_ext** (old P5.5). Needs the owner to choose a scheduler, and SCHED_IDLE and `cpu.idle` semantics depend on the BPF scheduler, so it is not safe to enable automatically.
+
+**Rejected by verification:**
+
+- **CPU-pressure trigger to demote background CPU hogs started during play.** The premise overstates the problem: app.slice siblings already lose to the game's cpu.weight of 1000 against a default of 100 (start.sh:290-299). The real cross-slice case, nix-daemon, is covered by P4.1.
 - **Plasma KWin script to relax the game scope's weight while the game is unfocused.** Large effort (KWin JS, loadScript, user units, set-property bookkeeping) for an unmeasured benefit that exists only while the user is tabbed out.
 - **Release the C-state hold on a thermal trip.** Inactive on the target: an AMD desktop with only k10temp has no passive CPU trip zone. gamePmQos is opt-in, and the idea adds about 120 generic lines.
 - **One pidfd per tree root, and entering with the pid that hit.** Mostly existing behaviour already: `on_game_exit` rescans and switches, so game mode lasts while any match exists. The rest adds complexity for a race that rarely matters.
@@ -944,38 +879,35 @@ Suggested PR order:
 - **Opt-in dormant-game check that drops boosts after idling.** Opt-in and off by default, against the "automatic, nothing per game" stance (latency.md:3), with fragile idle heuristics.
 - **Template units for per-game PM QoS latency and power-profile hold.** PPD's HoldProfile accepts only `performance` and `power-saver`, so a hold template is meaningless. Per-game latency values have no measurement.
 - **Per-game CPU placement (X3D CCD choice, AllowedCPUs on the game scope).** `systemctl --user set-property AllowedCPUs=` needs cpuset delegated to user@, and systemd's default delegation does not include it. Refuted as written.
-- **Per-game memory policy knobs and opt-in THP collapse via process_madvise.** The reclaim and pageout toggles are already skip names (P4.1). Numeric fractions have no measurement behind them, and THP is already `always` with a tuned khugepaged.
+- **Per-game memory policy knobs and opt-in THP collapse via process_madvise.** Per-game knobs are out of scope (fully automatic). Numeric fractions have no measurement behind them, and THP is already `always` with a tuned khugepaged.
 - **Exclusive physical core for the render thread via PR_SCHED_CORE.** Very likely a net loss: any cookie enables the core-scheduling static key system-wide and forces SMT siblings idle.
 - **Steer GPU and xHCI IRQs off the render thread's core during play.** The knobs exist, but the render thread migrates, the benefit is microseconds at most, and irqbalance and isolation were already rejected (latency.md:78).
 - **Event-driven reclaim of background cgroups via a PSI trigger (the background-slice variant).** The design targeted the wrong cgroups and actions. The accepted, narrower P2.3 targets non-game app.slice children with backoff.
 - **Detect suspend/resume with a cancel-on-set timerfd.** Real mechanism, but an indirect proxy (it fires on any clock set). The sleep-target unit plus SIGUSR1 (P2.5) is explicit and costs nothing.
-- **Coordinate with lactd, or an optional LACT game profile.** LACT's config is GUI-managed and outside the repo, so there is no evidence of a conflict. GameBoost's override applies only during games, and P4.3's `gpu` skip covers the case.
+- **Coordinate with lactd, or an optional LACT game profile.** LACT's config is GUI-managed and outside the repo, so there is no evidence of a conflict. GameBoost's override applies only during games; automatic LACT detection is an open question.
 - **Opt-in network priority (nftables DSCP by cgroup, CAKE egress).** The mechanisms exist, but there is no evidence of bufferbloat and DSCP is ignored past the LAN. Shaping costs CPU and throughput.
 - **Verify proc-connector subscriptions, add a pre-6.6 fallback and more fatal-signal handling.** Broken on the kernels it targets: on 6.6+ the ack (`PROC_EVENT_NONE`) is dropped by `cn_filter`, so it cannot be verified. The host runs 6.18 / 7.3.
 - **Sandbox gameboost.service with exactly the capabilities the hooks need.** Poor cost/benefit on a single-user desktop where the threat (B20) is a local priority boost. Breakage would be silent behind `2>/dev/null`.
 - **D-Bus-activated `com.feralinteractive.GameMode` shim.** Almost nothing in this setup calls libgamemode. It would misreport GameMode as present and collide with `programs.gamemode`.
 - **Hand GPU tuning to LACT profiles when lactd manages the card.** The repo declares no LACT config, and `/etc/lact/config.yaml` is probably empty of GPU settings, so there is nothing to hand off to.
 - **Adopt-or-restore at startup and live re-exec on config switch.** Weak trigger: upgrades and maintenance are gated on the flag, so restarts during a game happen only after a rare crash or a manual rebuild. P1.6's recovery covers the safety part.
-- **Track game lifetime by the game scope's `cgroup.events` `populated`.** Real mechanism, but most of the benefit already exists: Steam's reaper lives the whole session, and the rescan on exit covers the rest. It would also couple exit detection to P5.3.
+- **Track game lifetime by the game scope's `cgroup.events` `populated`.** Real mechanism, but most of the benefit already exists: Steam's reaper lives the whole session, and the rescan on exit covers the rest. It would also couple exit detection to P4.3.
 
 ---
 
 ## 8. Open questions for the owner
 
 1. **Hardware:**
-   - Which CPU (X3D? single or dual CCD)? This decides P5.4.
+   - Which CPU (X3D? single or dual CCD)? This decides P4.4.
    - Which GPU: RDNA2 or RDNA3/4? Please post `cat /sys/class/drm/card*/device/pp_power_profile_mode`. This decides the urgency of P0.6.
-   - How much RAM? This decides P2.3, P5.6 and P5.7.
+   - How much RAM? This decides P2.3, P4.6 and P4.7.
 2. **Grace window:** is 5 s right, or do your non-Steam launchers need about 10 s? Should one notification per real exit be the only one?
 3. **Launcher-target Steam games (P0.4b):** should the reaper of a game whose launch target is `…Launcher.exe` hold game mode for the whole session (reaper-specific exclusion set), or keep today's behaviour of tracking the Wine exe?
 4. **Daemon priority during play (P2.2):** may the daemon optionally run SCHED_OTHER nice 19 during game mode, as a measured switch, or must it always stay SCHED_IDLE?
 5. **chrt on the host:** what does `chrt --version` print, and does `chrt -o -T 500000 -p 0 TID` keep nice -11? This decides whether P2.4 needs any C.
-6. **Steam opt-out:** does plain `GAMEBOOST=0 %command%` reach the reaper's environ, or is `env GAMEBOOST=0 %command%` required? Are `HEROIC_APP_NAME` and `LUTRIS_GAME_UUID` actually set in your launches?
-7. **Control surface (P3.5):** is a root-facing control socket acceptable, or do you prefer only `systemctl stop gameboost` for pausing and patterns or ignore lists for corrections?
-8. **Plasma:** is there a plasma-manager key for automatic DND on fullscreen in 6.8.3? Does controller-only play currently dim, lock or suspend?
-9. **Watermark (P5.6):** game-mode only (restorable, A-B-B-A friendly), or a permanent sysctl?
-10. **Game scope (P5.3):** does Steam still show Running and Stop for a game moved into a transient scope, and does pressure-vessel use a cgroup namespace? This needs a test on the machine.
-11. **Resume (P2.5):** do amdgpu `pp_power_profile_mode` and `amd_x3d_mode` survive S3 on this hardware?
-12. **sched_ext (P5.5):** does scx_lavd 1.1.4 honour `cpu.idle`, `cpu.weight` and SCHED_IDLE? If not, P5.1 and the daemon's own idle priority are void while it runs.
-13. **Raw cgroup writes (P5.2):** does `systemctl --user daemon-reload` mid-game reset a raw-written `cpu.idle` on an app scope?
-14. **LACT:** do you use LACT's own power-profile switching? If yes, set `skip = [ "gpu" ]` globally (P4.3) instead of having both write the profile.
+6. **Launcher markers:** are `HEROIC_APP_NAME` and `LUTRIS_GAME_UUID` actually set in your launches?
+7. **Plasma:** is there a plasma-manager key for automatic DND on fullscreen in 6.8.3? Does controller-only play currently dim, lock or suspend?
+8. **Game scope (P4.3):** does Steam still show Running and Stop for a game moved into a transient scope, and does pressure-vessel use a cgroup namespace? This needs a test on the machine.
+9. **Resume (P2.5):** do amdgpu `pp_power_profile_mode` and `amd_x3d_mode` survive S3 on this hardware?
+10. **Raw cgroup writes (P4.2):** does `systemctl --user daemon-reload` mid-game reset a raw-written `cpu.idle` on an app scope?
+11. **LACT:** do you use LACT's own power-profile switching? If yes, start.sh should detect that LACT manages the profile (its config enables profile switching) and skip the GPU profile write automatically.
