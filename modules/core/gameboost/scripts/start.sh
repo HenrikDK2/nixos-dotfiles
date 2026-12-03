@@ -8,57 +8,88 @@ CUPS_STOPPED=/run/gameboost/cups
 FROZEN=/run/gameboost/frozen
 # The user and the desktop parts unloaded for the game, for exit.sh.
 DESKTOP=/run/gameboost/desktop
+# The render thread picked for this game session: "TID STARTTIME".
+RENDER=/run/gameboost/render
 FLAG=/run/gameboost/running.flag
 
 # as_user, shared by the hook scripts.
 # shellcheck source=session.sh
 . "${BASH_SOURCE[0]%/*}/session.sh"
-# pp_profile: amdgpu's power profile table.
+# pp_profile: amdgpu's power profile table; read_value.
 # shellcheck source=gpu.sh
 . "${BASH_SOURCE[0]%/*}/gpu.sh"
 
-# Files whose original value is already in $STATE. Seeded from an existing
-# $STATE so originals left by an interrupted run are never overwritten.
-declare -A SAVED=()
+# $STATE records, one per line: "FILE<TAB>ORIGINAL<TAB>APPLIED". exit.sh
+# takes ORIGINAL from a file's first record and APPLIED from its last, and
+# restores a file only if it still holds APPLIED (see restore_state there).
+# "-" for ORIGINAL: it couldn't be read; for APPLIED: the write didn't take.
+#
+# SAVED: files with a record, APPLIED: their last applied value. Seeded from
+# an existing $STATE (an interrupted run, or an earlier run of this game
+# mode), so an original is never recorded twice and the first one counts.
+declare -A SAVED=() APPLIED=()
+N_APPLIED=0 N_FAILED=0
 
 load_saved() {
-    local f _
+    local line f
     [ -f "$STATE" ] || return 0
-    while IFS='=' read -r f _; do
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line == *$'\t'*$'\t'* ]]; then
+            f=${line%%$'\t'*}
+            APPLIED[$f]=${line##*$'\t'}
+        else
+            f=${line%=*}   # "FILE=VALUE" from an older start.sh
+        fi
         [ -n "$f" ] && SAVED[$f]=1   # empty subscript would abort main
     done < "$STATE"
 }
 
-# is_saved FILE: true if FILE's original is in $STATE. If $STATE was removed
-# meanwhile (exit.sh of a previous game), nothing counts as saved any more.
+# is_saved FILE: true if FILE has a record. If $STATE was removed meanwhile
+# (exit.sh of a previous game), nothing counts as saved any more.
 is_saved() {
-    [ -f "$STATE" ] || SAVED=()
+    [ -f "$STATE" ] || SAVED=() APPLIED=()
     [[ -n ${SAVED[$1]+x} ]]
 }
 
-# save_original FILE VALUE: record FILE's original VALUE once.
-save_original() {
-    is_saved "$1" && return 0
-    printf '%s=%s\n' "$1" "$2" >> "$STATE"
+# record FILE ORIGINAL APPLIED: append a record (one write: lines from
+# start.sh runs side by side never mix).
+record() {
+    printf '%s\t%s\t%s\n' "$1" "${2:--}" "$3" >> "$STATE"
     SAVED[$1]=1
+    APPLIED[$1]=$3
 }
 
-# set_saved FILE VALUE: save FILE's original once, then write VALUE.
-# Returns 1 if FILE isn't writable.
-set_saved() {
-    local cur
-    [ -w "$1" ] || return 1
-
+# save_original FILE APPLIED: record FILE's current value as its original
+# (first record only) before it is changed to APPLIED.
+save_original() {
+    local orig=-
     if ! is_saved "$1"; then
-        read -r cur < "$1" 2>/dev/null
-        if [[ $cur == *\[*\]* ]]; then
-            cur=${cur#*\[}
-            cur=${cur%%\]*}
-        fi
-        save_original "$1" "$cur"
+        read_value "$1" && orig=$REPLY
+        record "$1" "$orig" "$2"
+    elif [[ ${APPLIED[$1]-} != "$2" ]]; then
+        record "$1" - "$2"
     fi
+}
 
-    echo "$2" > "$1" 2>/dev/null
+# write_failed FILE VALUE: the write didn't take; exit.sh leaves FILE alone.
+write_failed() {
+    record "$1" - -
+    N_FAILED=$((N_FAILED + 1))
+    echo "<4>gameboost: write $1=$2 failed" >&2
+}
+
+# set_saved FILE VALUE: record FILE's original, write VALUE and read it back.
+# Returns 1 if FILE isn't writable or the write didn't take.
+set_saved() {
+    [ -w "$1" ] || return 1
+    save_original "$1" "$2"
+    echo "$2" 2>/dev/null > "$1"
+    if read_value "$1" && [[ $REPLY == "$2" ]]; then
+        N_APPLIED=$((N_APPLIED + 1))
+        return 0
+    fi
+    write_failed "$1" "$2"
+    return 1
 }
 
 is_laptop() {
@@ -156,7 +187,7 @@ lact_switches_profiles() {
 # back, nothing is changed: a profile GameBoost can't verify, it can't
 # restore either.
 set_profile() {
-    local prof=$1/pp_power_profile_mode level=$1/power_dpm_force_performance_level orig lvl=''
+    local prof=$1/pp_power_profile_mode level=$1/power_dpm_force_performance_level lvl=''
 
     pp_profile "$prof"
     [[ -n $pp_idx ]] || return 0
@@ -165,20 +196,23 @@ set_profile() {
         return 0
     fi
     [[ $pp_cur == "$pp_idx" ]] && return 0
-    orig=$pp_cur
 
-    save_original "$prof" "$orig"
-    try_write "$prof" "$pp_idx" && pp_profile "$prof" && [[ $pp_cur == "$pp_idx" ]] && return 0
+    save_original "$prof" "$pp_idx"
+    try_write "$prof" "$pp_idx" && pp_profile "$prof" && [[ $pp_cur == "$pp_idx" ]] &&
+        { N_APPLIED=$((N_APPLIED + 1)); return 0; }
 
-    read -r lvl 2>/dev/null < "$level"
-    if set_saved "$level" manual; then
-        # Record the profile again after the level: exit.sh restores newest
-        # first, so it puts the profile back while the level is still manual.
-        printf '%s=%s\n' "$prof" "$orig" >> "$STATE"
-        try_write "$prof" "$pp_idx" && pp_profile "$prof" && [[ $pp_cur == "$pp_idx" ]] && return 0
+    read_value "$level" && lvl=$REPLY
+    if [[ $lvl == manual ]] || set_saved "$level" manual; then
+        # Record the profile again after the level: exit.sh restores each
+        # file at its newest record, newest first, so it puts the profile
+        # back while the level is still manual.
+        record "$prof" - "$pp_idx"
+        try_write "$prof" "$pp_idx" && pp_profile "$prof" && [[ $pp_cur == "$pp_idx" ]] &&
+            { N_APPLIED=$((N_APPLIED + 1)); return 0; }
         # Didn't take either way: don't keep the GPU in manual for nothing.
-        [[ -n $lvl ]] && try_write "$level" "$lvl"
+        [[ $lvl != manual && -n $lvl ]] && try_write "$level" "$lvl" && record "$level" - "$lvl"
     fi
+    write_failed "$prof" "$pp_idx"
     echo "<4>gameboost: $1: GPU profile not applied (3D_FULL_SCREEN=$pp_idx, active ${pp_cur:-?}, layout $pp_layout)" >&2
 }
 
@@ -344,15 +378,36 @@ boost_tree() {
 # every thread made wake-ups about 9x worse. Picked once, ~30 s in: the
 # busiest SCHED_OTHER thread of the game's processes, preferring known engine
 # render-thread names and skipping known helper threads. Nothing to restore:
-# the thread ends with the game.
+# the thread ends with the game. The pick is kept in $RENDER, so a later run
+# (another game taking over, a daemon restart) leaves it be while that thread
+# lives.
 RENDER_SLICE_NS=500000   # default slice is 1.6-3 ms depending on the kernel
 RENDER_SAMPLE_S=3
 RENDER_MIN_BUSY=20       # percent of one CPU over the sample
+
+# starttime_of TID: REPLY = TID's start time (field 22 of its stat), which
+# tells a thread from a later one with the same id.
+starttime_of() {
+    local line head rest
+    local -a f
+    read -r line 2>/dev/null < "/proc/$1/stat" || return 1
+    head=${line%") "*}
+    rest=${line#"$head") }
+    set -f
+    # shellcheck disable=SC2206 # word splitting is the point
+    f=($rest)
+    set +f
+    REPLY=${f[19]-}
+    [[ -n $REPLY ]]
+}
 
 boost_render_thread() {
     local pid t tid name line head rest policy run base state d best='' best_name='' best_d=0 pref='' pref_name='' pref_d=0
     local -a f
     local -A t0=()
+
+    # One per game session: the thread picked earlier still runs.
+    read -r tid d 2>/dev/null < "$RENDER" && starttime_of "$tid" && [[ $REPLY == "$d" ]] && return
 
     # Not with sched_ext, and only if it is shorter than the default slice.
     read -r state 2>/dev/null < /sys/kernel/sched_ext/state && [[ $state == enabled ]] && return
@@ -401,12 +456,14 @@ boost_render_thread() {
     tid=${best##*/}
     [ -d "$best" ] && chrt -o -T "$RENDER_SLICE_NS" -p 0 "$tid" >/dev/null 2>&1 || return
     echo 1 > "/proc/$tid/timerslack_ns" 2>/dev/null   # minimum timer slack
+    starttime_of "$tid" && printf '%s %s\n' "$tid" "$REPLY" > "$RENDER"
     echo "gameboost: render thread $tid ($best_name): slice ${RENDER_SLICE_NS} ns"
 }
 
 # Processes the game starts after detection (Proton starting the .exe, a
 # launcher starting the game) are covered by running the priority step again.
-# Runs in the foreground: gameboostd SIGTERMs start.sh when game mode ends.
+# Runs in the foreground: gameboostd stops start.sh (its whole process group,
+# background jobs included) when game mode ends.
 FOLLOW_UP=(10 boost 20 render 27 boost 30 pageout)   # +10 s, +30 s (+3 s sample), +60 s, +90 s
 
 follow_up() {
@@ -548,8 +605,11 @@ trim_plasma() {
         as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$e" >/dev/null 2>&1
     done
     [ -f "$FLAG" ] || return 0
-    r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 unloadModule s freespacenotifier)
-    [[ $r == "b true" ]] && echo "kded freespacenotifier" >> "$DESKTOP"
+    # Recorded before it is unloaded too, if it is loaded ("as N "a" "b"…").
+    r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadedModules)
+    [[ $r == *'"freespacenotifier"'* ]] || return 0
+    echo "kded freespacenotifier" >> "$DESKTOP"
+    as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 unloadModule s freespacenotifier >/dev/null 2>&1
 }
 
 # nixpkgs gives kwin_wayland CAP_SYS_NICE, so KWin raises its own priority;
@@ -605,9 +665,10 @@ trim_cosmic() {
 # what was changed, for exit.sh's restore_desktop. A record left by a run
 # whose exit.sh never ran is kept: the desktop is still adjusted, and redoing
 # it would now record the adjusted state as the original. It runs in the
-# background and gameboostd only stops start.sh itself, so it can outlive the
-# game: the lock makes restore_desktop wait for it, and the FLAG checks stop
-# it once game mode has ended.
+# background, in start.sh's process group, which gameboostd stops before it
+# runs exit.sh; the lock (dropped by the kernel with the process) makes
+# restore_desktop wait for it all the same, and the FLAG checks stop it once
+# game mode has ended.
 trim_desktop() {
     local uid gid
     case ${GAMEBOOST_DESKTOP-} in plasma | cosmic) ;; *) return 0 ;; esac
@@ -624,15 +685,9 @@ trim_desktop() {
     esac
 }
 
-main() {
-    [ -d "${STATE%/*}" ] || mkdir -p "${STATE%/*}"
-    # exit.sh restores exactly what is listed here; an empty file means
-    # "nothing was changed", not "start.sh never ran".
-    : >> "$STATE"
-    load_saved
-
-    boost_tree "$@"
-
+# The system-wide part, done again after a resume (--resume): each write is
+# idempotent, and set_saved keeps the first original.
+apply_system() {
     if ! is_laptop; then
         disable_sata_power_management
         disable_nvme_power_management
@@ -640,13 +695,47 @@ main() {
     fi
 
     # Laptops on battery keep their power profile: only the priority boost
-    # applies. Checked once at game start; plugging in or unplugging during
-    # the game is not followed.
+    # applies. Checked at game start and after a resume; plugging in or
+    # unplugging during the game is not followed.
     if ! is_laptop || on_ac; then
         set_cpu_performance
         set_gpu_performance
         hold_wakeup_latency
     fi
+}
+
+summary() {
+    echo "gameboost: applied $N_APPLIED, failed $N_FAILED"
+}
+
+main() {
+    [ -d "${STATE%/*}" ] || mkdir -p "${STATE%/*}"
+    # exit.sh restores exactly what is listed here; an empty file means
+    # "nothing was changed", not "start.sh never ran".
+    : >> "$STATE"
+    load_saved
+
+    case ${1-} in
+        # Another game took over, or the game came back within the grace
+        # period: the per-process part for the new processes.
+        --rebase)
+            shift
+            [ -f "$FLAG" ] || return 0
+            boost_tree "$@"
+            summary
+            follow_up "$@"
+            return 0 ;;
+        # gameboost-resume.service, after a suspend: some settings may not
+        # have survived it.
+        --resume)
+            [ -f "$FLAG" ] || return 0
+            apply_system
+            summary
+            return 0 ;;
+    esac
+
+    boost_tree "$@"
+    apply_system
 
     # After the boost, which never waits for these; anything that can block
     # runs in the background.
@@ -655,8 +744,10 @@ main() {
     deprioritize_background
     ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; reclaim_idle_apps ) &
     trim_desktop "$1" &
+    summary
 
     follow_up "$@"
 }
 
-main "$@"
+# Sourced by tests/records.sh for set_saved.
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"

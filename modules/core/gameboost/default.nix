@@ -48,6 +48,7 @@ let
       # Warnings are shown, not fatal: the release flags stay -Wall.
       $CC -fsyntax-only -Wall -Wextra -Wformat=2 src/*.c
       bash tests/gpu-parse.sh scripts/gpu.sh tests
+      bash tests/records.sh scripts
 
       runHook postCheck
     '';
@@ -182,6 +183,19 @@ in
     };
   };
 
+  # After a suspend, tell the daemon to apply the game settings again (start.sh
+  # --resume): the GPU, CPU and storage settings may not survive it.
+  systemd.services.gameboost-resume = {
+    description = "GameBoost: apply the game settings again after a suspend";
+    wantedBy = [ "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
+    after = [ "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecCondition = "${pkgs.coreutils}/bin/test -e ${flag}";
+      ExecStart = "${pkgs.systemd}/bin/systemctl kill --kill-whom=main -s SIGUSR1 gameboost.service";
+    };
+  };
+
   systemd.services.gameboost = {
     description = "GameBoost game performance monitor";
 
@@ -203,10 +217,11 @@ in
       python3     # pageout.py (process_madvise through ctypes)
     ];
 
-    # Tells start.sh and exit.sh whether gameboost-pmqos exists.
+    # Tells start.sh whether gameboost-pmqos exists. exit.sh reads no
+    # environment: it restores what start.sh recorded.
     environment.GAMEBOOST_PMQOS = if pmqos.enable then "1" else "0";
-    # Tells start.sh and exit.sh which desktop's session to adjust for the
-    # game (KWin effects under Plasma, the compositor's priority under COSMIC).
+    # Tells start.sh which desktop's session to adjust for the game (KWin
+    # effects under Plasma, the compositor's priority under COSMIC).
     environment.GAMEBOOST_DESKTOP = config.dotfiles.desktop;
     # gameboostd's patterns are byte-wise (as checked at build time), and the
     # hook scripts expect C collation; also reaches ExecStopPost's exit.sh.
@@ -222,26 +237,32 @@ in
         "-f" flag
       ]);
 
-      # The daemon runs exit.sh itself on SIGTERM. This covers a crash or
-      # SIGKILL while game mode was active.
-      ExecStopPost =
-        "-${pkgs.bash}/bin/bash -c '[ -f ${flag} ] && exec ${gameboost}/libexec/gameboost/exit.sh || true'";
+      # The daemon runs exit.sh itself when it stops. This covers a crash, a
+      # SIGKILL, or an exit.sh past its deadline: exit.sh does nothing when
+      # no game mode flag or record is left. -R gives it normal priority
+      # (the unit's below reaches ExecStopPost too).
+      ExecStopPost = "-${daemon} -R ${gameboost}/libexec/gameboost/exit.sh";
+
+      # exit.sh's 8 s deadline plus the SIGTERM/SIGKILL escalation fits.
+      TimeoutStopSec = "15s";
 
       Restart = "on-failure";
       RestartSec = "2s";
 
-      # Root-owned /run/gameboost holds the "game mode active" flag.
-      # Primarily used to block auto-upgrades, and determine if game is running.
+      # Root-owned /run/gameboost holds the "game mode active" flag (it
+      # blocks auto-upgrades and maintenance) and exit.sh's records. Kept
+      # across restarts, so a restarted daemon can still restore what a
+      # killed one changed; /run itself is cleared at boot.
       RuntimeDirectory = "gameboost";
+      RuntimeDirectoryPreserve = "yes";
 
-      # Lowest CPU priority. Hook scripts are reset to normal priority by the
-      # daemon so they are not starved while a game saturates the CPU.
+      # Lowest CPU and I/O priority for the daemon itself. It resets hook
+      # scripts to normal priority, so they are not starved while a game
+      # saturates the CPU. No CPUWeight=/IOWeight=: a group weight would
+      # throttle the hooks too (to ~1% of system.slice during a build), and
+      # the daemon's own runtime is negligible.
       Nice = 19;
-      CPUWeight = 1;
       CPUSchedulingPolicy = "idle";
-
-      # Lowest I/O priority
-      IOWeight = 1;
       IOSchedulingClass = "idle";
       IOSchedulingPriority = 7;
 

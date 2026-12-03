@@ -46,34 +46,34 @@ fi
 
 [[ -s $state ]] || exit 0
 
-# pp_profile, from the package (default.nix puts its path in GPU_SH).
+# read_value, from the package (default.nix puts its path in GPU_SH): the
+# form start.sh records values in.
 # shellcheck source=/dev/null
 . "$GPU_SH"
 
-# current FILE: the file's value, with the active entry of "[a] b c" lists,
-# or the active profile's index for amdgpu's pp_power_profile_mode table,
-# which is what start.sh saved.
+# current FILE: the file's value now; "gone" if it no longer exists.
 current() {
-    local v=''
-    if [[ $1 == */pp_power_profile_mode ]]; then
-        [[ -r $1 ]] || { printf 'gone'; return; }
-        pp_profile "$1"
-        printf '%s' "${pp_cur:-?}"
-        return
+    if read_value "$1"; then
+        printf '%s' "$REPLY"
+    elif [[ -e $1 ]]; then
+        printf '?'
+    else
+        printf 'gone'
     fi
-    read -r v 2>/dev/null < "$1" || { printf 'gone'; return; }
-    if [[ $v == *\[*\]* ]]; then
-        v=${v#*\[}
-        v=${v%%\]*}
-    fi
-    printf '%s' "$v"
 }
 
 # Originals (first entry per file wins), grouped so per-CPU and per-device
 # files print once: cpu*/cpufreq/scaling_governor  powersave -> performance (x16)
 declare -A seen=() count=() orig=() now=()
 order=()
-while IFS='=' read -r file value; do
+# Records are "FILE<TAB>ORIGINAL<TAB>APPLIED", or "FILE=VALUE" from an older
+# start.sh.
+while IFS= read -r line; do
+    if [[ $line == *$'\t'*$'\t'* ]]; then
+        file=${line%%$'\t'*} value=${line#*$'\t'} value=${value%$'\t'*}
+    else
+        file=${line%=*} value=${line##*=}
+    fi
     [[ -n $file && -z ${seen[$file]+x} ]] || continue
     seen[$file]=1
     key=$file

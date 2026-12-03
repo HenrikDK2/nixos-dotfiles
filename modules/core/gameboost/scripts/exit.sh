@@ -1,172 +1,135 @@
 #!/bin/bash
 
+# Undo what start.sh recorded. Run by gameboostd when game mode ends, at its
+# startup for records an earlier run left, and by ExecStopPost after a crash
+# or a stop. Reads no environment and decides nothing: only the records say
+# what to restore. Each record is removed only after its restore, and each
+# restore can run again, so a run that is killed midway is finished by the
+# next one.
+
+RUN=/run/gameboost
 # Original values saved by start.sh.
-STATE=/run/gameboost/state
+STATE=$RUN/state
 # CUPS units start.sh stopped for the game.
-CUPS_STOPPED=/run/gameboost/cups
+CUPS_STOPPED=$RUN/cups
 # start.sh froze background.slice.
-FROZEN=/run/gameboost/frozen
+FROZEN=$RUN/frozen
 # The user and the desktop parts start.sh unloaded.
-DESKTOP=/run/gameboost/desktop
+DESKTOP=$RUN/desktop
+# The render thread start.sh picked.
+RENDER=$RUN/render
+FLAG=$RUN/running.flag
 
 # as_user, shared by the hook scripts.
 # shellcheck source=session.sh
 . "${BASH_SOURCE[0]%/*}/session.sh"
+# read_value, shared with start.sh.
+# shellcheck source=gpu.sh
+. "${BASH_SOURCE[0]%/*}/gpu.sh"
 
-HAVE_STATE=0
-SAVED_FILES=()
-SAVED_VALUES=()
+RESTORED=0 LEFT=0 FAILED=0
 
-load_state() {
-    local f v
+# restore_state: put back every file in $STATE whose value is still the one
+# start.sh wrote. Each file once, newest record first, so the GPU profile goes
+# back while the level is still "manual", then the level.
+#
+# Records are "FILE<TAB>ORIGINAL<TAB>APPLIED": ORIGINAL counts only on a
+# file's first record ("-": unreadable), APPLIED only on its last ("-": the
+# write did not take). A value someone else set during the game (LACT,
+# power-profiles-daemon, the user) is left alone. "FILE=VALUE" records from an
+# older start.sh are restored unconditionally.
+restore_state() {
+    local line f o a cur i n=0
+    local -a files=()
+    local -A orig=() applied=() last=()
+
     [ -f "$STATE" ] || return 0
-    HAVE_STATE=1
-    while IFS='=' read -r f v || [ -n "$f" ]; do
-        SAVED_FILES+=("$f")
-        SAVED_VALUES+=("$v")
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line == *$'\t'*$'\t'* ]]; then
+            f=${line%%$'\t'*} a=${line##*$'\t'}
+            o=${line#*$'\t'} o=${o%$'\t'*}
+        elif [[ $line == ?*=* ]]; then
+            f=${line%=*} o=${line##*=} a='?'
+        else
+            continue
+        fi
+        [[ -n ${orig[$f]+x} ]] || orig[$f]=$o
+        applied[$f]=$a
+        last[$f]=$n
+        files[n++]=$f
     done < "$STATE"
-}
 
-# restore_saved PATTERN: restore entries whose path matches the glob
-# PATTERN, newest first (GPU profile before level). Returns 1 without a state
-# file. A glob, not a regex: bash compiles a =~ regex again on every test,
-# which made this loop most of exit.sh's CPU time.
-restore_saved() {
-    ((HAVE_STATE)) || return 1
-    local i
-    for ((i = ${#SAVED_FILES[@]} - 1; i >= 0; i--)); do
-        # shellcheck disable=SC2053 # $1 is a pattern
-        [[ ${SAVED_FILES[i]} == $1 ]] &&
-            echo "${SAVED_VALUES[i]}" > "${SAVED_FILES[i]}" 2>/dev/null
-    done
-    return 0
-}
-
-is_laptop() {
-    [ -d /sys/class/power_supply/BAT0 ] || [ -d /sys/class/power_supply/BAT1 ]
-}
-
-set_cpu_governor() {
-    local cpu governor available epp
-
-    systemctl stop --no-block gameboost-hold.service 2>/dev/null
-    [[ ${GAMEBOOST_PMQOS-} == 1 ]] &&
-        systemctl stop --no-block gameboost-pmqos.service 2>/dev/null
-
-    restore_saved '@(*cpufreq*|*intel_pstate*|*amd_x3d_mode*|*cpu.weight*|*cpu.idle*)' && return
-
-    # power-profiles-daemon owns the governor and EPP: don't fight it.
-    systemctl is-active --quiet power-profiles-daemon.service && return
-
-    # Fallback without state file.
-    read -r available 2>/dev/null < /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors
-    available=" $available "
-
-    if [[ $available == *" powersave "* ]]; then
-        governor=powersave
-    elif [[ $available == *" ondemand "* ]]; then
-        governor=ondemand
-    elif [[ $available == *" conservative "* ]]; then
-        governor=conservative
-    else
-        return 1
-    fi
-
-    if is_laptop; then
-        epp=balance_power
-    else
-        epp=balance_performance
-    fi
-
-    # Keep boost enabled
-    if [ -f /sys/devices/system/cpu/cpufreq/boost ]; then
-        echo 1 > /sys/devices/system/cpu/cpufreq/boost
-    fi
-
-    for cpu in /sys/devices/system/cpu/cpu*/cpufreq; do
-        [ -f "$cpu/scaling_governor" ] &&
-            echo "$governor" > "$cpu/scaling_governor" 2>/dev/null
-
-        [ -f "$cpu/energy_performance_preference" ] &&
-            echo "$epp" > "$cpu/energy_performance_preference" 2>/dev/null
+    for ((i = n - 1; i >= 0; i--)); do
+        f=${files[i]}
+        ((last[$f] == i)) || continue
+        o=${orig[$f]} a=${applied[$f]}
+        [[ $a == - || $o == - ]] && continue   # never written, or no original
+        read_value "$f" || continue   # gone (the game's cgroup): nothing to undo
+        cur=$REPLY
+        [[ $cur == "$o" ]] && continue
+        if [[ $a != '?' && $cur != "$a" ]]; then
+            echo "<4>gameboost: $f changed during the game ($a -> $cur), leaving it"
+            LEFT=$((LEFT + 1))
+            continue
+        fi
+        if echo "$o" 2>/dev/null > "$f" && read_value "$f" && [[ $REPLY == "$o" ]]; then
+            RESTORED=$((RESTORED + 1))
+        else
+            echo "<4>gameboost: could not restore $f to $o"
+            FAILED=$((FAILED + 1))
+        fi
     done
 }
 
-# Restore automatic power management on all GPUs (VGA, 3D, display controllers)
-set_gpu_auto() {
-    local gpu class
+# Wine leftovers of the game: a prefix whose processes are all its own
+# infrastructure (wineserver, services.exe, winedevice.exe, ...) once the
+# game is gone. Another game or app in the same prefix keeps it all alive, and
+# a prefix is known only from WINEPREFIX in a process's environment.
+WINE_INFRA=' wineserver services.exe winedevice.exe plugplay.exe explorer.exe rpcss.exe svchost.exe tabtip.exe conhost.exe '
 
-    restore_saved '@(*pp_power_profile_mode*|*power_dpm_force_performance_level*|/sys/bus/pci/devices/*/power/control)' && return
+cleanup_lingering() {
+    local d pid comm uid line pfx ppid pcomm head rest kill=()
+    local -A busy=() infra=()
 
-    # Fallback without state file: profile before level (needs "manual").
-    for gpu in /sys/bus/pci/devices/*; do
-        read -r class 2>/dev/null < "$gpu/class" || continue
-        case $class in 0x0300* | 0x0302* | 0x0380*) ;; *) continue ;; esac
-
-        # AMD
-        [ -f "$gpu/pp_power_profile_mode" ] && echo 0 > "$gpu/pp_power_profile_mode" 2>/dev/null
-        [ -f "$gpu/power_dpm_force_performance_level" ] && echo auto > "$gpu/power_dpm_force_performance_level"
-        [ -f "$gpu/power/control" ] && echo auto > "$gpu/power/control"
-    done
-}
-
-# The three process names are read from /proc/PID/comm with builtins
-# (pgrep opens five files per process for the same answer); the .exe count
-# only runs while winedevice.exe does.
-kill_lingering_processes() {
-    local comm name wl=0 reaper=0 winedevice=0
-
-    for comm in /proc/[0-9]*/comm; do
-        IFS= read -r name < "$comm" || continue
-        case $name in
-            gamescope-wl) wl=1 ;;
-            gamescopereaper) reaper=1 ;;
-            winedevice?exe) winedevice=1 ;;
-        esac
+    sleep 3   # the normal teardown first
+    for d in /proc/[0-9]*; do
+        pid=${d#/proc/}
+        IFS= read -r comm < "$d/comm" || continue
+        if [[ $comm == gamescopereaper ]]; then
+            # Only when its gamescope is gone, and only a user's.
+            read -r _ uid _ < <(grep -m1 '^Uid:' "$d/status") || continue
+            ((uid >= 1000)) || continue
+            read -r line < "$d/stat" || continue
+            head=${line%") "*} rest=${line#"$head") }
+            ppid=${rest#* } ppid=${ppid%% *}
+            IFS= read -r pcomm < "/proc/$ppid/comm"
+            [[ $pcomm == gamescope* ]] || kill+=("$pid")
+            continue
+        fi
+        pfx=''
+        while IFS= read -r -d '' line; do
+            [[ $line == WINEPREFIX=* ]] && { pfx=${line#WINEPREFIX=}; break; }
+        done < "$d/environ"
+        [[ -n $pfx ]] || continue
+        if [[ $WINE_INFRA == *" $comm "* ]]; then
+            infra[$pfx]+=" $pid"
+        else
+            busy[$pfx]=1
+        fi
     done 2>/dev/null
 
-    ((!wl && reaper)) && killall -9 gamescopereaper 2>/dev/null
-
-    ((winedevice)) && [ "$(pgrep -fc '\.exe$')" -eq 1 ] &&
-        killall -9 winedevice.exe 2>/dev/null
-}
-
-restore_sata_power_management() {
-    local host
-
-    restore_saved '*link_power_management_policy*' && return
-
-    for host in /sys/class/scsi_host/host*/link_power_management_policy; do
-        echo med_power_with_dipm > "$host" 2>/dev/null
+    for pfx in "${!infra[@]}"; do
+        [[ -n ${busy[$pfx]+x} ]] && continue
+        # shellcheck disable=SC2206 # a list of pids
+        kill+=(${infra[$pfx]})
     done
-}
-
-restore_nvme_power_management() {
-    local f def
-
-    # /sys/block/nvme*: entries saved by an older start.sh.
-    restore_saved '@(/sys/class/nvme/*|/sys/block/nvme*)' && return
-
-    # Fallback without state file: the boot-time tolerance, which turns APST
-    # back on.
-    read -r def 2>/dev/null < /sys/module/nvme_core/parameters/default_ps_max_latency_us || return 0
-    [[ $def == +([0-9]) ]] || return 0
-    # Capped as the kernel does at boot (the file takes an s32).
-    ((${#def} > 10 || def > 2147483647)) && def=2147483647
-    for f in /sys/class/nvme/nvme*/power/pm_qos_latency_tolerance_us; do
-        echo "$def" > "$f" 2>/dev/null
-    done
-}
-
-restore_pcie_power_management() {
-    local pci
-
-    restore_saved '@(/sys/bus/pci/devices/*/power/control|*pcie_aspm*)' && return
-
-    for pci in /sys/bus/pci/devices/*/power/control; do
-        echo auto > "$pci" 2>/dev/null
-    done
-    echo default > /sys/module/pcie_aspm/parameters/policy 2>/dev/null
+    ((${#kill[@]})) || return 0
+    [ -e "$FLAG" ] && return 0   # a game started meanwhile
+    echo "gameboost: ending lingering game processes: ${kill[*]}"
+    kill -TERM "${kill[@]}" 2>/dev/null
+    sleep 2
+    kill -KILL "${kill[@]}" 2>/dev/null
+    return 0
 }
 
 # Start the CUPS units start.sh stopped (socket first, then the service if
@@ -175,38 +138,40 @@ start_cups() {
     local units=()
     [ -f "$CUPS_STOPPED" ] || return 0
     mapfile -t units < "$CUPS_STOPPED"
-    rm -f "$CUPS_STOPPED"
     ((${#units[@]})) && systemctl start --no-block "${units[@]}" 2>/dev/null
+    rm -f "$CUPS_STOPPED"
 }
 
 # Thaw the maintenance start.sh froze, before a deferred upgrade starts into
 # the slice.
 thaw_maintenance() {
     [ -f "$FROZEN" ] || return 0
-    rm -f "$FROZEN"
     systemctl thaw background.slice 2>/dev/null
+    rm -f "$FROZEN"
 }
 
 # Undo exactly what start.sh's trim_desktop recorded: load again the KWin
-# effects and kded modules it unloaded (only under Plasma: elsewhere there is
-# no KWin to answer, and each call would wait out its timeout), and put
+# effects and kded modules it unloaded (recorded only under Plasma), and put
 # cosmic-comp back at its previous nice value, every thread. If the session is
 # gone, the calls fail, which is harmless: the next login loads everything
 # anyway. A PID that is no longer cosmic-comp (the compositor restarted) is
 # skipped: the new one started at its normal priority.
 restore_desktop() {
-    local uid gid kind name value plasma=0 t tids
-    [[ ${GAMEBOOST_DESKTOP-} == plasma ]] && plasma=1
-    # Waits for a trim_desktop that is still running (see start.sh).
+    local uid gid kind name value t tids
+    # Waits for a trim_desktop that is still running (see start.sh), or
+    # another exit.sh. Bounded: the record is kept for the next run.
     exec 8> "$DESKTOP.lock"
-    flock 8
+    if ! flock -w 5 8; then
+        echo "<4>gameboost: desktop record busy, restoring it next time"
+        return 0
+    fi
     [ -f "$DESKTOP" ] || return 0
     {
-        read -r uid gid
+        read -r uid gid _
         while read -r kind name value; do
             case $kind in
-                effect) ((plasma)) && as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$name" ;;
-                kded) ((plasma)) && as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadModule s "$name" ;;
+                effect) as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$name" ;;
+                kded) as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadModule s "$name" ;;
                 nice)
                     # The wrapped binary's comm (see is_cosmic_comp in start.sh).
                     IFS= read -r t < "/proc/$name/comm" || continue
@@ -221,11 +186,10 @@ restore_desktop() {
 }
 
 # An auto-upgrade that came due while the game ran (auto-update/main.sh
-# skipped it and left this marker) starts now. gameboostd removes
-# running.flag before running this script, so the upgrade gate lets it through.
-# Only when the game ended: not when GameBoost itself is stopping or
-# restarting (or crashed) while the game may still run; the marker then
-# waits for the next game exit.
+# skipped it and left this marker) starts now. running.flag was removed just
+# before, so the upgrade gate lets it through. Only when the game ended: not
+# when GameBoost itself is stopping or restarting (or crashed) while the game
+# may still run; the marker then waits for the next game exit.
 resume_deferred_upgrade() {
     [ -e /run/nixos-upgrade.deferred ] || return 0
     systemctl is-active --quiet gameboost.service || return 0
@@ -234,25 +198,29 @@ resume_deferred_upgrade() {
 }
 
 main() {
-    load_state
+    # Nothing to do without game mode or a record (ExecStopPost runs after
+    # every stop).
+    [ -e "$FLAG" ] || [ -s "$STATE" ] || [ -e "$CUPS_STOPPED" ] || [ -e "$FROZEN" ] ||
+        [ -e "$DESKTOP" ] || return 0
 
-    if ! is_laptop; then
-        restore_sata_power_management
-        restore_nvme_power_management
-        restore_pcie_power_management
-    fi
+    # Both are harmless when not running, or not installed.
+    systemctl stop --no-block gameboost-hold.service gameboost-pmqos.service 2>/dev/null
 
-    set_cpu_governor
-    set_gpu_auto
-    kill_lingering_processes
+    restore_state
+    rm -f "$STATE" "$RENDER"
+    echo "gameboost: restored $RESTORED, left $LEFT, failed $FAILED"
 
-    rm -f "$STATE"
+    ( chrt -i -p 0 "$BASHPID" >/dev/null 2>&1; cleanup_lingering ) &
 
     thaw_maintenance
     start_cups
+    # The upgrade and maintenance gates stay closed until here: through the
+    # restores, the thaw and the CUPS start.
+    rm -f "$FLAG"
     resume_deferred_upgrade
     # Last, so a slow session bus delays nothing else.
     restore_desktop
 }
 
-main "$@"
+# Sourced by tests/records.sh for restore_state.
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"

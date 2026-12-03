@@ -1,6 +1,7 @@
 # shellcheck shell=bash disable=SC2034 # pp_* are read by the sourcing script
-# Sourced by start.sh and gameboost-status: reading amdgpu's
-# pp_power_profile_mode, whose layout depends on the SMU generation.
+# Sourced by start.sh, exit.sh and gameboost-status: reading amdgpu's
+# pp_power_profile_mode, whose layout depends on the SMU generation, and
+# reading sysfs values back (read_value).
 #
 # Every generation prints "INDEX NAME" pairs, the active one marked with '*'
 # (attached to the name, or a separate word before the ':'):
@@ -69,4 +70,26 @@ pp_profile() {
         pp_cur=0   # BOOTUP_DEFAULT, unlisted on these APUs (see above)
     fi
     return 0
+}
+
+# read_value FILE: REPLY = FILE's value in the form it is written: the first
+# line without surrounding blanks, the selected word of a "a [b] c" list, and
+# for amdgpu's pp_power_profile_mode the active profile's index. False if FILE
+# can't be read or, for the profile, the active one is unclear. start.sh reads
+# back its writes with it and exit.sh compares with it, so both agree on what
+# a value is.
+read_value() {
+    local line=''
+    if [[ $1 == */pp_power_profile_mode ]]; then
+        pp_profile "$1"
+        [[ -n $pp_cur ]] || return 1
+        REPLY=$pp_cur
+        return 0
+    fi
+    { read -r line || [[ -n $line ]]; } 2>/dev/null < "$1" || return 1
+    if [[ $line == *\[*\]* ]]; then
+        line=${line#*\[}
+        line=${line%%\]*}
+    fi
+    REPLY=$line
 }

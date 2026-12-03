@@ -71,6 +71,12 @@ let
         gameboost-patterns-checked = any (d: (d.name or "") == "gameboost-patterns-check") cfg.system.checks;
         gameboost-hold-part-of = elem "gameboost.service" cfg.systemd.services.gameboost-hold.partOf;
         gameboost-no-conflicts = !any (hasInfix "GameBoost:") cfg.warnings;
+        # exit.sh's deadline and kill escalation fit in the stop timeout; its
+        # records survive a restart; the crash path resets its priority.
+        gameboost-stop = let sc = cfg.systemd.services.gameboost.serviceConfig; in
+          sc.TimeoutStopSec == "15s" && sc.RuntimeDirectoryPreserve == "yes"
+          && hasInfix "gameboostd -R " sc.ExecStopPost && !(sc ? CPUWeight) && !(sc ? IOWeight);
+        gameboost-resume = elem "suspend.target" cfg.systemd.services.gameboost-resume.wantedBy;
         no-gamemode = !cfg.programs.gamemode.enable;
       };
     };

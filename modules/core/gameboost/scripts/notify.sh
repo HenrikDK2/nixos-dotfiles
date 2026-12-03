@@ -21,7 +21,7 @@ send() {
 
     # "exec 2>/dev/null;" rather than a trailing redirection: bash then runs
     # the command in the $(...) subshell itself, without a second fork.
-    owner=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user call org.freedesktop.DBus \
+    owner=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.freedesktop.DBus \
         /org/freedesktop/DBus org.freedesktop.DBus GetNameOwner s org.freedesktop.Notifications)
     owner=${owner#s }
     owner=${owner//\"/}
@@ -31,8 +31,10 @@ send() {
         replace=(--replace-id="$old_id")
     fi
 
-    # -e: transient, kept out of the notification history.
-    id=$(as_user "$uid" "$gid" notify-send --print-id --transient --expire-time=3000 \
+    # --transient: kept out of the notification history. Bounded: gameboostd
+    # gives this script 5 s, and a hung notification server must not take
+    # them all.
+    id=$(as_user "$uid" "$gid" timeout -k 1 3 notify-send --print-id --transient --expire-time=3000 \
         --app-name=GameBoost "${replace[@]}" GameBoost "$3")
 
     if [[ -n $owner && $id =~ ^[0-9]+$ ]]; then
@@ -96,8 +98,8 @@ notify_user() {
     return "$status"
 }
 
-# gameboostd starts this without waiting, so the "performance" and
-# "power-saving" calls of a short game can overlap: one at a time.
+# gameboostd doesn't wait for this, so the "performance" and "power-saving"
+# calls of a short game can overlap: one at a time.
 exec 9> "${ID_FILE%/*}/notify.lock"
 flock 9
 

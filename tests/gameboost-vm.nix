@@ -52,15 +52,30 @@ pkgs.testers.runNixOSTest {
     };
   };
 
-  testScript = ''
+  testScript = { nodes, ... }: ''
+    import time
+
     game = "${fakeGame}/Games/Fake/Fake.x86_64"
-    run_game = (
-        "su alice -c 'XDG_RUNTIME_DIR=/run/user/1000 systemd-run --user --scope "
-        f"-u fakegame {game} 600' >/dev/null 2>&1 &"
-    )
+    exit_sh = "${nodes.machine.systemd.services.gameboost.serviceConfig.ExecStopPost}".split(" -R ")[1]
+    runs = [0]
+
+    def run_game():
+        runs[0] += 1
+        machine.succeed(
+            "su alice -c 'XDG_RUNTIME_DIR=/run/user/1000 systemd-run --user --scope "
+            f"-u fakegame{runs[0]} {game} 600' >/dev/null 2>&1 &"
+        )
 
     def game_pid():
         return machine.succeed(f"pgrep -xf '{game} 600'").split()[0]
+
+    def journal_count(text):
+        return int(machine.succeed(f"journalctl -u gameboost -o cat | grep -c '{text}' || true").strip())
+
+    def wait_more(text, n, timeout=60):
+        machine.wait_until_succeeds(
+            f"test $(journalctl -u gameboost -o cat | grep -c '{text}') -gt {n}", timeout=timeout
+        )
 
     def wait_game_mode():
         machine.wait_until_succeeds("test -f /run/gameboost/running.flag", timeout=120)
@@ -69,6 +84,7 @@ pkgs.testers.runNixOSTest {
             "systemctl show -p FreezerState --value background.slice | grep -qx frozen",
             timeout=120,
         )
+        machine.wait_until_succeeds("test -e /run/gameboost/state", timeout=120)
 
     def wait_normal_mode():
         machine.wait_until_fails("test -f /run/gameboost/running.flag", timeout=120)
@@ -78,6 +94,15 @@ pkgs.testers.runNixOSTest {
             timeout=120,
         )
         machine.wait_until_fails("test -e /run/gameboost/state", timeout=120)
+        # start.sh and the jobs it left in the background went with game mode.
+        machine.wait_until_fails("pgrep -f libexec/gameboost/start.sh", timeout=30)
+
+    def hold_desktop_lock(seconds):
+        # A desktop record makes exit.sh wait for the lock in restore_desktop.
+        machine.succeed(
+            "printf '1000 100\\n' > /run/gameboost/desktop; "
+            f"(flock /run/gameboost/desktop.lock sleep {seconds} &) ; sleep 0.5"
+        )
 
     machine.wait_for_unit("multi-user.target")
     machine.wait_for_unit("gameboost.service")
@@ -87,7 +112,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("systemctl is-active cups.socket")
 
     with subtest("a game is detected and boosted"):
-        machine.succeed(run_game)
+        run_game()
         wait_game_mode()
         pid = game_pid()
         # The game itself is tracked, not a wrapper that has its path in argv.
@@ -103,25 +128,101 @@ pkgs.testers.runNixOSTest {
             "else journalctl -u gameboost -o cat | grep -q 'could not set cpu.weight'; fi",
             timeout=120,
         )
+        machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'applied [0-9]*, failed 0'")
+        # Records are "FILE<TAB>ORIGINAL<TAB>APPLIED".
+        machine.succeed("awk -F'\\t' 'NF != 3 { exit 1 }' /run/gameboost/state")
+        machine.succeed("cp /run/gameboost/state /tmp/state.bak")
+
+    with subtest("a resume signal re-applies and doesn't stop the daemon"):
+        main_pid = machine.succeed("systemctl show -p MainPID --value gameboost").strip()
+        machine.succeed("systemctl start gameboost-resume.service")
+        machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'Back from suspend'")
+        machine.succeed("systemctl kill -s HUP --kill-whom=main gameboost")
+        machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'SIGHUP ignored'")
+        time.sleep(1)
+        assert main_pid == machine.succeed("systemctl show -p MainPID --value gameboost").strip()
+
+    with subtest("game mode lasts through a short gap"):
+        exits = journal_count("Leaving game mode")
+        machine.succeed(f"kill {pid}")
+        wait_more("No game running", 0)
+        time.sleep(2)
+        run_game()
+        machine.wait_until_succeeds(
+            "journalctl -u gameboost -o cat | grep -q 'Game back within the grace period'", timeout=60
+        )
+        machine.succeed("test -f /run/gameboost/running.flag")
+        assert journal_count("Leaving game mode") == exits, "exit.sh ran during the grace period"
+        pid = game_pid()
+        machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
+        machine.wait_until_succeeds(f"test \"$(ps -o ni= -p {pid} | tr -d ' ')\" = -11", timeout=60)
 
     with subtest("everything is undone when the game exits"):
         machine.succeed(f"kill {pid}")
         wait_normal_mode()
+        machine.wait_until_succeeds("journalctl -u gameboost -o cat | grep -q 'restored [0-9]*, left 0, failed 0'")
+
+    with subtest("exit.sh again with the same records changes nothing"):
+        machine.succeed("cp /tmp/state.bak /run/gameboost/state")
+        out = machine.succeed(f"{exit_sh}")
+        assert "restored 0, left 0, failed 0" in out, out
+        machine.fail("test -e /run/gameboost/state")
+        machine.succeed(f"{exit_sh}")   # nothing left: returns at once
+
+    with subtest("a game started while exit.sh runs is entered after it"):
+        run_game()
+        wait_game_mode()
+        pid = game_pid()
+        gaps, exits = journal_count("No game running"), journal_count("Leaving game mode")
+        machine.succeed(f"kill {pid}")
+        wait_more("No game running", gaps)
+        # Held past the grace period, into exit.sh's restore_desktop.
+        hold_desktop_lock(13)
+        wait_more("Leaving game mode", exits)
+        run_game()
+        machine.wait_until_succeeds("test -f /run/gameboost/running.flag", timeout=60)
+        journal = machine.succeed("journalctl -u gameboost -o cat")
+        last = journal[journal.rindex("Leaving game mode"):]
+        assert last.index("restored ") < last.index("Detected game process"), last
+        wait_game_mode()
+        machine.fail("test -e /run/gameboost/desktop")
+
+    with subtest("a crash while exit.sh runs is finished after the restart"):
+        pid = game_pid()
+        gaps, exits = journal_count("No game running"), journal_count("Leaving game mode")
+        machine.succeed(f"kill {pid}")
+        wait_more("No game running", gaps)
+        hold_desktop_lock(14)
+        wait_more("Leaving game mode", exits)
+        time.sleep(1)
+        machine.succeed("systemctl kill -s KILL --kill-whom=main gameboost.service")
+        wait_normal_mode()
+        machine.wait_until_fails("test -e /run/gameboost/desktop", timeout=60)
+        machine.wait_for_unit("gameboost.service")
 
     with subtest("a killed daemon restores, restarts and finds the game again"):
-        machine.succeed(run_game)
+        detected = journal_count("Detected game process")
+        run_game()
         wait_game_mode()
         machine.succeed("systemctl kill -s KILL gameboost.service")
         # ExecStopPost runs exit.sh, Restart= brings the daemon back, and its
         # startup scan enters game mode again for the game still running.
         machine.wait_until_succeeds(
-            "test $(journalctl -u gameboost -o cat | grep -c 'Detected game process') -ge 3",
+            f"test $(journalctl -u gameboost -o cat | grep -c 'Detected game process') -ge {detected + 2}",
             timeout=120,
         )
         wait_game_mode()
         pid = game_pid()
         machine.wait_until_succeeds(f"grep -qx 'pid={pid}' /run/gameboost/running.flag")
-        machine.succeed(f"kill {pid}")
-        wait_normal_mode()
+
+    with subtest("stopping is bounded even when exit.sh hangs"):
+        hold_desktop_lock(60)
+        start = time.monotonic()
+        machine.succeed("systemctl stop gameboost.service")
+        took = time.monotonic() - start
+        assert took < 15, f"stop took {took:.1f} s"
+        machine.succeed("systemctl is-active cups.socket")
+        machine.fail("test -e /run/gameboost/running.flag")
+        machine.succeed(f"kill {game_pid()}")
   '';
 }
