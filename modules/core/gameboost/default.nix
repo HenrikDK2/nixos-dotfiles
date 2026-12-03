@@ -151,6 +151,9 @@ in
 
     # Tells start.sh and exit.sh whether gameboost-pmqos exists.
     environment.GAMEBOOST_PMQOS = if pmqos.enable then "1" else "0";
+    # Tells start.sh and exit.sh which desktop's session to adjust for the
+    # game (KWin effects under Plasma, the compositor's priority under COSMIC).
+    environment.GAMEBOOST_DESKTOP = config.dotfiles.desktop;
 
     serviceConfig = {
       Type = "simple";

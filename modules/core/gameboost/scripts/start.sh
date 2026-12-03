@@ -511,25 +511,14 @@ pageout_steam_helper() {
 # game's mode switch, and each scripted effect has its own JS engine.
 TRIM_EFFECTS=(shakecursor fullscreen maximize windowaperture dimscreen startupfeedback)
 
-# trim_desktop PID: unload TRIM_EFFECTS and the freespacenotifier kded module
-# (a disk check every minute) in the session of PID's user. Only what was
-# loaded is recorded, so exit.sh loads exactly that and an effect turned off
-# in System Settings stays off. A record left by a run whose exit.sh never
-# ran is kept: the desktop is still trimmed and those parts now read as not
-# loaded. It runs in the background and gameboostd only stops start.sh
-# itself, so it can outlive the game: the lock makes exit.sh's
-# restore_desktop wait for it, and the FLAG checks stop it once game mode has
-# ended. An effect is recorded before it is unloaded, so a call that times
-# out but still happens is restored too (loading a loaded effect is harmless).
-trim_desktop() {
-    local uid gid e r
-    exec 8> "$DESKTOP.lock"
-    flock 8
-    [ -f "$FLAG" ] || return 0
-    [ -f "$DESKTOP" ] && return 0
-    read -r uid gid < <(stat -c '%u %g' "/proc/$1" 2>/dev/null) || return 0
-    ((uid >= 1000)) || return 0
-    printf '%s %s\n' "$uid" "$gid" > "$DESKTOP"
+# trim_plasma UID GID: unload TRIM_EFFECTS and the freespacenotifier kded
+# module (a disk check every minute) in UID's session. Only what was loaded is
+# recorded, so exit.sh loads exactly that and an effect turned off in System
+# Settings stays off. An effect is recorded before it is unloaded, so a call
+# that times out but still happens is restored too (loading a loaded effect
+# is harmless).
+trim_plasma() {
+    local uid=$1 gid=$2 e r
     for e in "${TRIM_EFFECTS[@]}"; do
         [ -f "$FLAG" ] || return 0
         r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s "$e")
@@ -540,6 +529,71 @@ trim_desktop() {
     [ -f "$FLAG" ] || return 0
     r=$(exec 2>/dev/null; as_user "$uid" "$gid" busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 unloadModule s freespacenotifier)
     [[ $r == "b true" ]] && echo "kded freespacenotifier" >> "$DESKTOP"
+}
+
+# nixpkgs gives kwin_wayland CAP_SYS_NICE, so KWin raises its own priority;
+# cosmic-comp gets no such wrapper and stays at nice 0 while the game runs at
+# -11. Above the game's, so the compositor is not the one left waiting when
+# the CPU is contended.
+COMPOSITOR_NICE=-15
+
+# trim_cosmic UID: renice UID's cosmic-comp to COMPOSITOR_NICE, every thread
+# (nice is per thread), recording each process's previous nice value first
+# so exit.sh can put it back. One already at or above COMPOSITOR_NICE is left
+# alone; no cosmic-comp (another session type) is a no-op.
+trim_cosmic() {
+    local c name pid owner line head rest t tids
+    local -a f
+    for c in /proc/[0-9]*/comm; do
+        IFS= read -r name < "$c" || continue
+        [[ $name == cosmic-comp ]] || continue
+        pid=${c#/proc/}
+        pid=${pid%/comm}
+        # The greeter runs its own cosmic-comp as cosmic-greeter.
+        owner=$(stat -c %u "/proc/$pid") || continue
+        ((owner == $1)) || continue
+        # Nice is field 19 of stat, counted from the last ') ' as in
+        # boost_render_thread.
+        read -r line < "/proc/$pid/stat" || continue
+        head=${line%") "*}
+        rest=${line#"$head") }
+        set -f
+        # shellcheck disable=SC2206 # word splitting is the point
+        f=($rest)
+        set +f
+        [[ ${f[16]} == ?(-)+([0-9]) ]] || continue
+        ((f[16] > COMPOSITOR_NICE)) || continue
+        [ -f "$FLAG" ] || return 0
+        echo "nice $pid ${f[16]}" >> "$DESKTOP"
+        tids=()
+        for t in /proc/"$pid"/task/*; do tids+=("${t##*/}"); done
+        renice -n "$COMPOSITOR_NICE" -p "${tids[@]}" >/dev/null
+    done 2>/dev/null
+    return 0
+}
+
+# trim_desktop PID: adjust the session of PID's user for the game, per
+# GAMEBOOST_DESKTOP (trim_plasma, trim_cosmic); $DESKTOP records the user and
+# what was changed, for exit.sh's restore_desktop. A record left by a run
+# whose exit.sh never ran is kept: the desktop is still adjusted, and redoing
+# it would now record the adjusted state as the original. It runs in the
+# background and gameboostd only stops start.sh itself, so it can outlive the
+# game: the lock makes restore_desktop wait for it, and the FLAG checks stop
+# it once game mode has ended.
+trim_desktop() {
+    local uid gid
+    case ${GAMEBOOST_DESKTOP-} in plasma | cosmic) ;; *) return 0 ;; esac
+    exec 8> "$DESKTOP.lock"
+    flock 8
+    [ -f "$FLAG" ] || return 0
+    [ -f "$DESKTOP" ] && return 0
+    read -r uid gid < <(stat -c '%u %g' "/proc/$1" 2>/dev/null) || return 0
+    ((uid >= 1000)) || return 0
+    printf '%s %s\n' "$uid" "$gid" > "$DESKTOP"
+    case $GAMEBOOST_DESKTOP in
+        plasma) trim_plasma "$uid" "$gid" ;;
+        cosmic) trim_cosmic "$uid" ;;
+    esac
 }
 
 main() {
