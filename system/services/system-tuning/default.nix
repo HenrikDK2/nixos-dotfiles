@@ -81,8 +81,12 @@
     "net.ipv6.icmp.echo_ignore_all" = 1;
     "net.ipv4.icmp_echo_ignore_broadcasts" = 1;
     "net.ipv4.icmp_ignore_bogus_error_responses" = 1;
-    # IPv6 is unused. NetworkManager may turn it back on per device after
-    # this runs; if so, use networking.enableIPv6 = false instead.
+    # IPv6 is unused. NetworkManager turns it back on per device for any
+    # connection whose ipv6.method isn't "disabled" (the default is "auto"),
+    # and handles router advertisements itself, so accept_ra above doesn't
+    # stop that either. networking.enableIPv6 = false only sets these same
+    # two sysctls; to keep IPv6 off, set ipv6.method=disabled on the
+    # connection (nmcli connection modify <name> ipv6.method disabled).
     "net.ipv6.conf.all.disable_ipv6" = 1;
     "net.ipv6.conf.default.disable_ipv6" = 1;
 

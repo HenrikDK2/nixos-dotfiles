@@ -946,7 +946,7 @@ This replaces 1.5. It saves the patcher's Python start at each config change and
 | Memory profiling | `cat /proc/sys/vm/mem_profiling` prints 0; `dmesg \| grep -i 'allocation profiling'` |
 | khugepaged | `cat /sys/kernel/mm/transparent_hugepage/khugepaged/defrag` prints 0 |
 | Governor | `cat /sys/devices/system/cpu/cpufreq/policy*/scaling_governor`; `systemctl status cpu-governor` |
-| Firewall | `sudo nft list chain inet nixos-fw rpfilter` fails; `sysctl net.ipv4.conf.<nic>.rp_filter` prints 2 |
+| Firewall | `sudo nft list chain inet nixos-fw rpfilter` fails; `sysctl net.ipv4.conf.<nic>.rp_filter` prints 2; `ip -6 addr` shows whether NetworkManager turned IPv6 back on (only `ipv6.method=disabled` on the connection keeps it off) |
 | powerdevil | `systemctl --user show plasma-powerdevil -p Environment`; its thread list (`/proc/<pid>/task/*/comm`) loses the ddcutil threads |
 | Dolphin daemon | after a "Show in folder", `systemctl --user status plasma-dolphin` is active, and 15 min later inactive (not failed) |
 | pipewire-pulse | `grep -E 'VmRSS\|RssAnon' /proc/$(pgrep -x pipewire-pulse)/status` before and after a few notification sounds |
