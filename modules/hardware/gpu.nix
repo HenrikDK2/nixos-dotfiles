@@ -21,6 +21,17 @@ in
       # its own shaders and compiles them again. Costs disk only; applies at
       # the next login.
       environment.sessionVariables.MESA_SHADER_CACHE_MAX_SIZE = "5G";
+
+      # Mesa ships 13 Vulkan drivers, and every vkCreateInstance (each game,
+      # Zed, GTK4 apps, Steam's shader workers) loads and initializes all of
+      # them. These six are for ARM SoCs (Apple, Raspberry Pi, Qualcomm,
+      # Mali, PowerVR Rogue) and WSL2 (dzn), and find no device on an x86
+      # PC; skipping them saves ~8 ms CPU per Vulkan process start. Matched
+      # on the manifest file name (64- and 32-bit), so it also works inside
+      # Steam's pressure-vessel; a VK_LOADER_DRIVERS_DISABLE set by hand
+      # replaces this list.
+      environment.sessionVariables.VK_LOADER_DRIVERS_DISABLE =
+        "*asahi*,*broadcom*,*freedreno*,*panfrost*,*powervr*,*dzn*";
     }
 
     # NVIDIA

@@ -34,6 +34,7 @@ lib.mkIf (config.dotfiles.desktop == "plasma") {
   # - Baloo (indexing is off, it only ran its ExecCondition) and the login
   #   sound.
   # - The login splash: a QML process animating while the autostart apps load.
+  #   home/workspace.nix points its D-Bus name at this masked unit.
   # - DrKonqi: core_pattern sends every dump to /dev/null (system-tuning), so
   #   its journal scan, cleanup and Sentry path watch never find anything.
   # - KRunner: Look (Meta+Space) is the launcher and KRunner's own shortcut
@@ -41,6 +42,13 @@ lib.mkIf (config.dotfiles.desktop == "plasma") {
   #   is only the runner library Kickoff loads in-process) and is D-Bus
   #   activated, so masking the unit is what keeps it from starting.
   systemd.user.services = {
+    # Session restore: a qdbus call to ksmserver at every login, which returns
+    # at once when the session starts empty (startWithEmptySession in
+    # home/kwin.nix; plasma-manager stores it as "emptySession"). Masked only
+    # while every user has that, so picking a restore mode there unmasks it.
+    plasma-restoresession = lib.mkIf (lib.all
+      (u: u.programs.plasma.session.sessionRestore.restoreOpenApplicationsOnLogin == "emptySession")
+      (lib.attrValues config.home-manager.users)) { enable = false; };
     kunifiedpush-distributor.enable = false;
     plasma-gmenudbusmenuproxy.enable = false;
     plasma-kaccess.enable = false;
