@@ -35,15 +35,23 @@ in
     ''
   ++ [
     # 2. STORAGE SCHEDULERS
+    # Each write is skipped when the disk already has that scheduler (the
+    # bracketed entry). The kernel freezes the queue on every write, even an
+    # unchanged one, stalling I/O to that disk for 15-30 ms, and writing
+    # "none" also runs modprobe for "none-iosched". Change events follow
+    # every close of a writable open (60-block.rules "watch"), so this is
+    # not only at boot. With BFQ a module (nixpkgs common-config), the
+    # kernel already defaults NVMe to none and single-queue disks to
+    # mq-deadline; on any other default the write still happens.
     ''
       # HDD -> BFQ
-      ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq"
+      ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}!="*[[]bfq[]]*", ATTR{queue/scheduler}="bfq"
 
       # SATA/SCSI SSD and MMC -> mq-deadline
-      ACTION=="add|change", KERNEL=="sd[a-z]*|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline"
+      ACTION=="add|change", KERNEL=="sd[a-z]*|mmcblk[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}!="*[[]mq-deadline[]]*", ATTR{queue/scheduler}="mq-deadline"
 
       # NVMe -> none
-      ACTION=="add|change", KERNEL=="nvme[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none"
+      ACTION=="add|change", KERNEL=="nvme[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}!="*[[]none[]]*", ATTR{queue/scheduler}="none"
     ''
   ]
 
