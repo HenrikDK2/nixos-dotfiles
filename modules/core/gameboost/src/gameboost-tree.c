@@ -14,7 +14,10 @@
  * `read -r -d ''` leaves it: up to the first NUL, blanks trimmed at both
  * ends. A PID whose stat can't be opened or read (gone meanwhile) takes the
  * parent of the PID before it in glob order, as the bash loop's stale line
- * does. The helper's own PID, which the bash walk can't see, is left out.
+ * does. The helper's own PID, which the bash walk can't see, is left out:
+ * the one /proc/self names, as /proc may be mounted from another PID
+ * namespace than the caller's (none if the helper has no PID in it);
+ * getpid() if self is no link to a plain PID (a /proc that isn't procfs).
  *
  * Exit status 1 with nothing printed for anything the walk can't mirror
  * exactly: a ROOT that is not a plain PID, a /proc name that isn't one, a
@@ -25,13 +28,16 @@
  */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/magic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 /* The kernel's stat line is about 1.2 KB at most (comm up to 64 bytes, 50
@@ -153,6 +159,27 @@ static long read_stat(int dir, const char *name, char *buf) {
   return (long)len;
 }
 
+/* own_pid DIR: the helper's PID in the /proc open as DIR; -1 if it has
+ * none there. */
+static int own_pid(int dir) {
+  char link[16];
+  struct statfs fs;
+  ssize_t n;
+  long v;
+
+  n = readlinkat(dir, "self", link, sizeof link);
+  if (n > 0 && (size_t)n < sizeof link) {
+    v = plain_pid(link, (size_t)n);
+    if (v > 0)
+      return (int)v;
+  }
+  /* procfs's self is missing only from outside its PID namespace. */
+  if (n < 0 && errno == ENOENT && !fstatfs(dir, &fs) &&
+      fs.f_type == PROC_SUPER_MAGIC)
+    return -1;
+  return (int)getpid();
+}
+
 static int by_name(const void *a, const void *b) {
   return strcmp(((const struct proc *)a)->name, ((const struct proc *)b)->name);
 }
@@ -169,7 +196,7 @@ int main(int argc, char **argv) {
   static char buf[STAT_MAX];
   size_t cap = 0, *kids = NULL, nkids = 0, qcap = 0, nq = 0, i, lo, hi,
          mid, limit, nroots = 0;
-  int dir, prev = -1, *queue = NULL, self = (int)getpid();
+  int dir, prev = -1, *queue = NULL, self;
   struct dirent *e;
   struct stat st;
   DIR *d;
@@ -178,6 +205,7 @@ int main(int argc, char **argv) {
   dir = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
   if (dir < 0 || !(d = fdopendir(dup(dir))))
     fail();
+  self = own_pid(dir);
   while ((e = readdir(d))) {
     if (e->d_name[0] < '0' || e->d_name[0] > '9')
       continue;
