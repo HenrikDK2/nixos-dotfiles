@@ -1,5 +1,5 @@
 # Home Manager side of the dotfiles options, plus what every user gets.
-{ config, lib, osConfig, ... }:
+{ config, lib, osConfig, pkgs, ... }:
 
 let
   inherit (lib) mkOption types;
@@ -13,6 +13,23 @@ in
     ./micro
     ./fastfetch
   ];
+
+  # HM's xdg.mime installs all of shared-mime-info and recompiles its
+  # freedesktop.org.xml into every home-manager-path (about 1050 files,
+  # ~0.28 s CPU per build). NixOS already builds the same database in
+  # system-path, and Qt and GLib search both, so each MIME lookup did the
+  # work twice. Hand HM only the update-mime-database binary: XML that a
+  # home package ships is still compiled, update-desktop-database still
+  # writes mimeinfo.cache (GLib's app associations need it, so keep
+  # xdg.mime.enable on), and the base types come from system-path.
+  config.xdg.mime.sharedMimeInfoPackage = lib.mkIf osConfig.xdg.mime.enable (
+    pkgs.runCommandLocal "update-mime-database-${pkgs.shared-mime-info.version}"
+      { meta.mainProgram = "update-mime-database"; }
+      ''
+        mkdir -p $out/bin
+        ln -s ${lib.getExe pkgs.shared-mime-info} $out/bin/update-mime-database
+      ''
+  );
 
   options.dotfiles = {
     bundles = mkOption {
