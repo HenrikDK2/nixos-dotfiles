@@ -495,12 +495,9 @@ set_process_priority() {
 
     tids+=("${io_only[@]}")
     [ ${#tids[@]} -gt 0 ] || return
-    ionice -c2 -n0 -p "${tids[@]}" >/dev/null 2>&1 && return
-
-    # ionice stops at the first vanished thread: retry one by one
-    for t in "${tids[@]}"; do
-        ionice -c2 -n0 -p "$t" >/dev/null 2>&1
-    done
+    # -t: a thread that vanished since the glob doesn't stop the rest
+    # (without it ionice stops at the first one).
+    ionice -t -c2 -n0 -p "${tids[@]}" >/dev/null 2>&1
 }
 
 # The game's processes go into a transient scope of their own,
