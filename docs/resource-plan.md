@@ -556,14 +556,15 @@ qBittorrent, appended to the activation:
 conf="$HOME/.config/qBittorrent/qBittorrent.conf"
 # The running process is the wrapper's .qbittorrent-wrapped (comm ".qbittorrent-wr"), so match the command line.
 if [ -f "$conf" ] && ! ${pkgs.procps}/bin/pgrep -u "$(id -u)" -f '(^|/)\.?qbittorrent(-wrapped)?( |$)' >/dev/null; then
-  ini=${pkgs.crudini}/bin/crudini
-  $DRY_RUN_CMD $ini --set "$conf" BitTorrent 'Session\RefreshInterval' 3000
-  $DRY_RUN_CMD $ini --set "$conf" BitTorrent 'Session\LSDEnabled' false
-  $DRY_RUN_CMD $ini --set "$conf" SpeedWidget Enabled false
+  $DRY_RUN_CMD ${pkgs.crudini}/bin/crudini \
+    --set "$conf" BitTorrent 'Session\RefreshInterval' 3000 \
+    --set "$conf" BitTorrent 'Session\LSDEnabled' false \
+    --set "$conf" BitTorrent 'Session\DiskQueueSize' 67108864 \
+    --set "$conf" SpeedWidget Enabled false
 fi
 ```
 
-Inside `''…''`, backslashes are literal, so write them once. Add the same keys to the seed file for fresh installs. Optionally pass `--ini-options=nospace` so crudini keeps Qt's `key=value` style. The disk I/O type needs no line: libtorrent's default is already pread/pwrite. `ResolvePeerCountries` already defaults to off.
+One crudini run takes all the keys (each run is a Python start of about 45 ms). Inside `''…''`, backslashes are literal, so write them once. Add the same keys to the seed file for fresh installs. Optionally pass `--ini-options=nospace` so crudini keeps Qt's `key=value` style. The disk I/O type needs no line: libtorrent's default is already pread/pwrite. `ResolvePeerCountries` already defaults to off.
 
 ### 2.8 Fonts and wallpapers
 
