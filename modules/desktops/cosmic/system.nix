@@ -30,4 +30,8 @@ lib.mkIf (config.dotfiles.desktop == "cosmic") {
     # GPU switching daemon; it only has something to do with two GPUs.
     switcherooControl.enable = lib.length config.dotfiles.hardware.gpu > 1;
   };
+
+  # gnome-keyring's SSH agent: started by its socket on the first ssh/ssh-add
+  # instead of at every login. The socket stays and still sets SSH_AUTH_SOCK.
+  systemd.user.services.gcr-ssh-agent.wantedBy = lib.mkForce [ ];
 }
