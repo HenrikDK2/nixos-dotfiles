@@ -34,6 +34,7 @@ lib.mkIf (config.dotfiles.desktop == "plasma") {
   # - Baloo (indexing is off, it only ran its ExecCondition) and the login
   #   sound.
   # - The login splash: a QML process animating while the autostart apps load.
+  #   home/workspace.nix points its D-Bus name at this masked unit.
   # - DrKonqi: core_pattern sends every dump to /dev/null (system-tuning), so
   #   its journal scan, cleanup and Sentry path watch never find anything.
   # - KRunner: Look (Meta+Space) is the launcher and KRunner's own shortcut

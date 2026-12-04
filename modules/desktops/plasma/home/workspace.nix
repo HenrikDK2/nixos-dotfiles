@@ -27,4 +27,21 @@ lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
       ${pkgs.kdePackages.kconfig}/bin/kwriteconfig6 --file ksplashrc --group KSplash --key Theme None
     '';
   };
+
+  # Each login sends the splash three progress calls over D-Bus. Plasma's own
+  # activation file for its name starts plasma_waitforname, which then sits in
+  # a transient unit for 60 s waiting for a splash that never starts. Point
+  # activation at the splash unit instead: it is masked (system.nix), so the
+  # calls fail at once and nothing starts. Only while it is masked: unmasked,
+  # this file would start the splash on the first call, even with Engine=none.
+  # dbus-broker uses SystemdService; Exec is for dbus-daemon without systemd.
+  xdg.dataFile."dbus-1/services/org.kde.KSplash.service" =
+    lib.mkIf (!(osConfig.systemd.user.services.plasma-ksplash.enable or true)) {
+      text = ''
+        [D-BUS Service]
+        Name=org.kde.KSplash
+        Exec=${pkgs.coreutils}/bin/false
+        SystemdService=plasma-ksplash.service
+      '';
+    };
 }
