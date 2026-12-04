@@ -237,6 +237,7 @@ Neither of those two cases leaves a stamp. Hashing the unit's own `ExecStart` in
 |---|---|---|
 | `xdg-document-portal` (resident) | A FUSE daemon that exposes host files to Flatpak/Snap apps. xdg-desktop-portal starts it through D-Bus at startup, and it never exits. No sandboxed apps are installed. | `systemd.user.services.xdg-document-portal.enable = false;` |
 | fallback session restore | The session starts empty (`startWithEmptySession`). | Hide the autostart entry. |
+| `plasma-restoresession.service` | Runs `qdbus … restoreSession` at each login; ksmserver returns at once when the session starts empty (`emptySession`). | `systemd.user.services.plasma-restoresession = lib.mkIf <every user has emptySession> { enable = false; };` |
 | `xdg-user-dirs` | The folders already exist. | Hide the autostart entry. |
 | `kde-baloo.service` | Indexing is off; it only runs its `ExecCondition`. | `systemd.user.services.kde-baloo.enable = false;` |
 | `plasma-startupsound` | A Qt process for a login sound. | `systemd.user.services.plasma-startupsound.enable = false;` |
@@ -264,7 +265,7 @@ The autostart entries use the same `Hidden=true` override pattern as `look.deskt
 "autostart/xdg-user-dirs.desktop".text = "[Desktop Entry]\nType=Application\nName=User folders update\nHidden=true\n";
 ```
 
-- **Saves:** the document portal (about 1–3 MB unique, 3–6 MB RSS, one FUSE mount and its threads), plus 5–7 short-lived processes per login.
+- **Saves:** the document portal (about 1–3 MB unique, 3–6 MB RSS, one FUSE mount and its threads), plus 6–8 short-lived processes per login (one of them the no-op session-restore call).
 - **Loses:**
   - Deleted XDG folders are not recreated.
   - Baloo can't be turned back on from System Settings without removing the mask.
