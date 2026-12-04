@@ -60,12 +60,14 @@ in
         conf="$HOME/.config/qBittorrent/qBittorrent.conf"
         # The running process is the wrapper's .qbittorrent-wrapped (comm
         # ".qbittorrent-wr"), so match the command line.
+        # One crudini run for all four keys (each run is a Python start): it
+        # applies them in order and writes the file once, only if it changed.
         if [ -f "$conf" ] && ! ${pkgs.procps}/bin/pgrep -u "$(id -u)" -f '(^|/)\.?qbittorrent(-wrapped)?( |$)' >/dev/null; then
-          ini=${pkgs.crudini}/bin/crudini
-          $DRY_RUN_CMD $ini --set "$conf" BitTorrent 'Session\RefreshInterval' 3000
-          $DRY_RUN_CMD $ini --set "$conf" BitTorrent 'Session\LSDEnabled' false
-          $DRY_RUN_CMD $ini --set "$conf" BitTorrent 'Session\DiskQueueSize' 67108864
-          $DRY_RUN_CMD $ini --set "$conf" SpeedWidget Enabled false
+          $DRY_RUN_CMD ${pkgs.crudini}/bin/crudini \
+            --set "$conf" BitTorrent 'Session\RefreshInterval' 3000 \
+            --set "$conf" BitTorrent 'Session\LSDEnabled' false \
+            --set "$conf" BitTorrent 'Session\DiskQueueSize' 67108864 \
+            --set "$conf" SpeedWidget Enabled false
         fi
       '';
   };

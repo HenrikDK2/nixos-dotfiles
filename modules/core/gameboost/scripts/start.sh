@@ -343,10 +343,21 @@ disable_pcie_power_management() {
 # byte per syscall), and redirects stderr once. The glob stops at the PID
 # directories: with /stat appended, bash would stat every PID's file twice
 # before the read that opens it anyway (a vanished PID fails that read).
+# gameboost-tree (src/gameboost-tree.c) does the same walk with the same
+# output for about a sixth of the CPU; the loop runs when it is missing or
+# gives up (exit status 1, nothing printed).
 tree_pids() {
-    local pid line head rest ppid i
+    local pid line head rest ppid i out helper=${BASH_SOURCE[0]%/*}/gameboost-tree
     local -A kids=()
     TREE=()
+
+    # exec: no subshell of its own, which the walk would list (as one with a
+    # redirection would be).
+    if [ -x "$helper" ] && out=$(exec "$helper" "$@" 2>/dev/null); then
+        # shellcheck disable=SC2206 # one PID per line: digits only
+        TREE=($out)
+        return 0
+    fi
 
     for pid in /proc/[0-9]*; do
         # read returns 1 at EOF (no NUL in the file); line is still filled.
@@ -484,12 +495,9 @@ set_process_priority() {
 
     tids+=("${io_only[@]}")
     [ ${#tids[@]} -gt 0 ] || return
-    ionice -c2 -n0 -p "${tids[@]}" >/dev/null 2>&1 && return
-
-    # ionice stops at the first vanished thread: retry one by one
-    for t in "${tids[@]}"; do
-        ionice -c2 -n0 -p "$t" >/dev/null 2>&1
-    done
+    # -t: a thread that vanished since the glob doesn't stop the rest
+    # (without it ionice stops at the first one).
+    ionice -t -c2 -n0 -p "${tids[@]}" >/dev/null 2>&1
 }
 
 # The game's processes go into a transient scope of their own,
@@ -651,6 +659,9 @@ boost_render_thread() {
         read -r run _ < "$t/schedstat" || continue
         d=$((run - t0[$t]))
         [[ $t == */task/"$old" ]] && old_d=$d
+        # A thread no busier than both picks so far can change neither:
+        # skip its comm read (most threads of a game are idle).
+        ((d > best_d || d > pref_d)) || continue
         read -r name < "$t/comm" || continue
         case $name in
             wineserver | dxvk-shader* | dxvk-submit | dxvk-queue | dxvk-frame | vkd3d* | *Worker* | *worker* | TaskGraph* | *Pool*) continue ;;

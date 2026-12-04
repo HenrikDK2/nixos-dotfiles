@@ -20,7 +20,7 @@ let
     dontConfigure = true;
 
     # libsystemd for gameboost-hold, -pmqos and -inhibit (sd-bus, sd_notify);
-    # gameboostd and gameboost-pageout link just libc.
+    # gameboostd, gameboost-pageout and gameboost-tree link just libc.
     buildInputs = [ pkgs.systemd ];
 
     # Dynamically linked on purpose: libc pages are shared with every other
@@ -34,6 +34,7 @@ let
       $CC -O2 -s -Wall src/gameboost-pmqos.c -o gameboost-pmqos -lsystemd
       $CC -O2 -s -Wall src/gameboost-inhibit.c -o gameboost-inhibit -lsystemd
       $CC -O2 -s -Wall src/gameboost-pageout.c -o gameboost-pageout
+      $CC -O2 -s -Wall src/gameboost-tree.c -o gameboost-tree
 
       runHook postBuild
     '';
@@ -62,7 +63,7 @@ let
       install -d "$out/libexec/gameboost"
 
       install -m755 gameboostd gameboost-hold gameboost-pmqos gameboost-inhibit \
-        gameboost-pageout \
+        gameboost-pageout gameboost-tree \
         scripts/start.sh scripts/adapt.sh scripts/exit.sh scripts/notify.sh \
         "$out/libexec/gameboost/"
       # Sourced by the hook scripts: not executables.

@@ -1,7 +1,15 @@
 {
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
-    nixos-x86-64-v3-repo.url = "github:HenrikDK2/nixos-x86-64-v3-repo";
+    # Only its lib is used here (its overlay and tuning helpers), so it reads
+    # this flake's nixpkgs instead of fetching a whole nixpkgs of its own on
+    # every update. The kernel and lookapp keep their pinned nixpkgs, so the
+    # built system and its binary cache hits are unchanged.
+    nixos-x86-64-v3-repo = {
+      url = "github:HenrikDK2/nixos-x86-64-v3-repo";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nix-cachyos-kernel.inputs.flake-parts.inputs.nixpkgs-lib.follows = "nixpkgs";
+    };
 
     home-manager = {
       url = "github:nix-community/home-manager";
