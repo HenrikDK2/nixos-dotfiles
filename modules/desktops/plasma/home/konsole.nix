@@ -1,7 +1,21 @@
 { lib, osConfig, pkgs, ... }:
 
 lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
-  home.packages = [ pkgs.monaspace ];
+  home.packages = [
+    # The base Monaspace families only. The Frozen, Var and other NF builds
+    # of the full superfamily are about 670 MB that nothing names, and every
+    # font in the profile is re-indexed by fc-cache whenever
+    # home-manager-path builds (684 faces -> about 220).
+    pkgs.monaspace.static
+    # fastfetch's Kernel, Packages and CPU icons are Nerd Font glyphs that
+    # fontconfig takes from Monaspace Argon NF by fallback. Keep its four
+    # standard styles so those icons render exactly as before (Symbols Nerd
+    # Font draws them about 1.4x larger, not fitted to the terminal cell).
+    (pkgs.runCommandLocal "monaspace-argon-nf" { } ''
+      install -Dm444 -t $out/share/fonts/opentype \
+        ${pkgs.monaspace.nerdfonts}/share/fonts/opentype/MonaspaceArgonNF-{Regular,Bold,Italic,BoldItalic}.otf
+    '')
+  ];
 
   programs.konsole = {
     enable = true;
