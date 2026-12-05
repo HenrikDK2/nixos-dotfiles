@@ -29,7 +29,6 @@ in
         keybinds."Super+Return" = "terminal";
         panel = {
           enabled = true;
-          theme = "dark";
           dock = [ "foot" "firefox" "files" ];
         };
         wallpaper = {
