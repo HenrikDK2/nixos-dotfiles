@@ -96,9 +96,15 @@ in
           enabled = true;
           dock = [ "Alacritty" "firefox" "files" ];
         };
+        # Same slideshow as Plasma (plasma/home/workspace.nix): the wallpapers folder,
+        # changing every 20 minutes. Stilra crops each image to the monitor itself.
         wallpaper = {
-          mode = "solid";
+          path = "${../plasma/home/files/Wallpapers}";
+          mode = "fill";
           color = "#1e1e2e";
+          interval = "20m";
+          order = "random";
+          transition = "fade";
         };
       };
     };
