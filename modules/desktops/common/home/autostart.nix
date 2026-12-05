@@ -1,5 +1,5 @@
 # Renders dotfiles.autostart (declared in modules/home/default.nix) as XDG
-# autostart entries, which every desktop here starts at login.
+# autostart entries for Plasma and COSMIC. Stilra uses its own app blocks.
 { config, lib, osConfig, pkgs, ... }:
 
 let

@@ -972,6 +972,7 @@ trim_cosmic() {
 # game mode has ended.
 trim_desktop() {
     local uid gid
+    # Stilra has no compositor trim. The system-wide game tuning still runs.
     case ${GAMEBOOST_DESKTOP-} in plasma | cosmic) ;; *) return 0 ;; esac
     exec 8> "$DESKTOP.lock"
     flock 8

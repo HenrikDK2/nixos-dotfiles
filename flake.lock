@@ -190,7 +190,8 @@
         "home-manager": "home-manager",
         "nixos-x86-64-v3-repo": "nixos-x86-64-v3-repo",
         "nixpkgs": "nixpkgs_3",
-        "plasma-manager": "plasma-manager"
+        "plasma-manager": "plasma-manager",
+        "stilra": "stilra"
       }
     },
     "rust-overlay": {
@@ -212,6 +213,48 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "rust-overlay_2": {
+      "inputs": {
+        "nixpkgs": [
+          "stilra",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796353221,
+        "narHash": "sha256-tKpgnniZzHs0eu/1P+dvZ2admRcLS/nXtul1D0QUlgg=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "1928353e39033deab9c4e158c48ece41258878ce",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "stilra": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": "rust-overlay_2"
+      },
+      "locked": {
+        "lastModified": 1796505341,
+        "narHash": "sha256-G41IFoOxUQB3/jeY+0emhdfoJ62jHZQfC5klh2EeOmM=",
+        "owner": "HenrikDK2",
+        "repo": "Stilra",
+        "rev": "77b7275fa52b483ba8787229f3eef43ff144b2b9",
+        "type": "github"
+      },
+      "original": {
+        "owner": "HenrikDK2",
+        "repo": "Stilra",
         "type": "github"
       }
     }
