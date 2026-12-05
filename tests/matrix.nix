@@ -126,7 +126,8 @@ let
         components = lib.all (enabled: enabled)
           (attrValues cfg.programs.stilra.components ++ attrValues (hm cfg "tester").programs.stilra.components);
         home-config = (hm cfg "tester").xdg.configFile ? "stilra/config";
-        greeter = cfg.services.displayManager.sddm.enable && cfg.services.displayManager.sddm.wayland.enable;
+        greeter = cfg.services.stilra.greeter.enable && cfg.services.greetd.enable
+          && !cfg.services.displayManager.sddm.enable;
         default-session = cfg.services.displayManager.defaultSession == "stilra";
         stilra-session = elem "stilra" cfg.services.displayManager.sessionData.sessionNames;
         plasma-fallback = cfg.services.desktopManager.plasma6.enable

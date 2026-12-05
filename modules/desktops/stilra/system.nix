@@ -5,6 +5,9 @@
 
   config = lib.mkIf (config.dotfiles.desktop == "stilra") {
     programs.stilra.enable = true;
+    # Stilra's own greetd login screen. If it ever fails to start, log in
+    # on a text console (Ctrl+Alt+F2) and set this to false to return to SDDM.
+    services.stilra.greeter.enable = true;
 
     services.desktopManager.plasma6 = {
       # Keep the Plasma Wayland session available in the greeter.
