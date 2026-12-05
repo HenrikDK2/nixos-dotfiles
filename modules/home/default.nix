@@ -41,8 +41,8 @@ in
     autostart = mkOption {
       description = ''
         Apps started at login, by key. The key names the XDG autostart entry
-        (autostart/<key>.desktop, systemd unit app-<key>@autostart.service).
-        Rendered for the active desktop by desktops/common/home/autostart.nix.
+        (autostart/<key>.desktop, systemd unit app-<key>@autostart.service)
+        and, when Stilra is selected, the Stilra app block.
       '';
       default = { };
       type = types.attrsOf (types.submodule {

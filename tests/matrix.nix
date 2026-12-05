@@ -49,10 +49,11 @@ let
   # Each case: the settings it applies and named checks on the result.
   all = {
     plasma = {
-      modules = [ desktopAmd ];
+      modules = [ desktopAmd { dotfiles.desktop = mkForce "plasma"; } ];
       checks = cfg: {
         plasma6 = cfg.services.desktopManager.plasma6.enable;
         no-cosmic = !cfg.services.desktopManager.cosmic.enable;
+        no-stilra = !cfg.programs.stilra.enable && !(hm cfg "tester").programs.stilra.enable;
         plasma-manager = (hm cfg "tester").programs.plasma.enable;
         konsole-files = hasFile (hasInfix "konsole") cfg "tester";
         display-fit = userUnit cfg "tester" "display-fit";
@@ -102,6 +103,7 @@ let
         cosmic = cfg.services.desktopManager.cosmic.enable;
         greeter = cfg.services.displayManager.cosmic-greeter.enable;
         no-plasma6 = !cfg.services.desktopManager.plasma6.enable;
+        no-stilra = !cfg.programs.stilra.enable && !(hm cfg "tester").programs.stilra.enable;
         no-lightdm = !cfg.services.xserver.displayManager.lightdm.enable;
         no-system76-scheduler = !cfg.services.system76-scheduler.enable;
         no-plasma-manager = !(hm cfg "tester").programs.plasma.enable;
@@ -114,6 +116,33 @@ let
         steam-autostart = autostart cfg "tester" "steam";
         no-bluetooth = !cfg.hardware.bluetooth.enable;
         no-system76-power = !cfg.hardware.system76.power-daemon.enable;
+      };
+    };
+
+    stilra = {
+      modules = [ desktopAmd { dotfiles.desktop = mkForce "stilra"; } ];
+      checks = cfg: {
+        stilra = cfg.programs.stilra.enable && (hm cfg "tester").programs.stilra.enable;
+        components = lib.all (enabled: enabled)
+          (attrValues cfg.programs.stilra.components ++ attrValues (hm cfg "tester").programs.stilra.components);
+        home-config = (hm cfg "tester").xdg.configFile ? "stilra/config";
+        greeter = cfg.services.displayManager.sddm.enable && cfg.services.displayManager.sddm.wayland.enable;
+        default-session = cfg.services.displayManager.defaultSession == "stilra";
+        stilra-session = elem "stilra" cfg.services.displayManager.sessionData.sessionNames;
+        plasma-fallback = cfg.services.desktopManager.plasma6.enable
+          && elem "plasma" cfg.services.displayManager.sessionData.sessionNames;
+        no-cosmic = !cfg.services.desktopManager.cosmic.enable && !cfg.services.displayManager.cosmic-greeter.enable;
+        no-plasma-greeter = !cfg.services.displayManager.plasma-login-manager.enable;
+        no-lightdm = !cfg.services.xserver.displayManager.lightdm.enable;
+        no-plasma-manager = !(hm cfg "tester").programs.plasma.enable;
+        portals = hasPkg "wm-portal" cfg.xdg.portal.configPackages
+          && hasPkg "plasma-workspace" cfg.xdg.portal.configPackages;
+        power-profiles = cfg.services.power-profiles-daemon.enable;
+        upower = cfg.services.upower.enable;
+        fwupd = cfg.services.fwupd.enable;
+        gameboost-desktop = gbEnv cfg "GAMEBOOST_DESKTOP" == "stilra";
+        steam-autostart = (hm cfg "tester").programs.stilra.settings ? "app steam"
+          && autostart cfg "tester" "steam";
       };
     };
 

@@ -11,6 +11,11 @@
       inputs.nix-cachyos-kernel.inputs.flake-parts.inputs.nixpkgs-lib.follows = "nixpkgs";
     };
 
+    stilra = {
+      url = "github:HenrikDK2/Stilra";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     home-manager = {
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";

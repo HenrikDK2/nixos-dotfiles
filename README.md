@@ -1,6 +1,6 @@
 # NixOS dotfiles
 
-NixOS setup (KDE Plasma or COSMIC) tuned for gaming, with GameBoost, an automatic performance mode for games.
+NixOS setup with Stilra, KDE Plasma, and COSMIC tuned for gaming, with GameBoost, an automatic performance mode for games.
 
 ## Install
 
@@ -25,7 +25,7 @@ The new generation is used from the next reboot. Later changes are applied with 
 
 ```nix
 {
-  desktop = "plasma";                 # or "cosmic"
+  desktop = "stilra";                 # or "plasma" or "cosmic"
 
   users.henrik = {
     initialPassword = "1234";         # first login only
@@ -38,13 +38,13 @@ The new generation is used from the next reboot. Later changes are applied with 
 }
 ```
 
-- **`desktop`**: `"plasma"` or `"cosmic"`.
+- **`desktop`**: `"stilra"` (default), `"plasma"`, or `"cosmic"`. With Stilra, select Plasma in SDDM's session menu for a fallback.
 - **`users.<name>`**: one entry per account.
   - `initialPassword` is only used when the account is created. Set your own with `passwd` afterwards; changing it here later does nothing.
   - `groups`: extra groups (`wheel` for sudo, `networkmanager` to change networks).
   - `git`: `user.name` and `user.email` for git.
   - `bundles`: which apps this user gets, from the table below. A bundle's system side (such as 32-bit graphics for gaming) is turned on when any user has it.
-- **`display.scale`**: one fixed scale for every monitor, instead of the automatic one.
+- **`display.scale`**: one fixed scale for every monitor in Stilra or Plasma. Stilra defaults to 1.0 and Plasma scales automatically.
 
 Every user gets Firefox, git, micro, fastfetch and the fish shell, plus GameBoost, the performance tuning and the automatic maintenance, which are always on.
 
@@ -106,9 +106,10 @@ modules/
   core/                 always on: boot, kernel and latency tuning, GameBoost, audio,
                         network, Nix, maintenance, auto-update, users, shell, nix-session
   hardware/             GPU vendor settings and peripherals, from detection
-  desktops/common/      shared by both desktops: services, fonts, printing, autostart, cursor
+  desktops/common/      shared by all desktops: services, fonts, printing, autostart, cursor
   desktops/plasma/      KDE Plasma, configured with plasma-manager; display fit at login
   desktops/cosmic/      COSMIC
+  desktops/stilra/      Stilra, with Plasma as a selectable fallback
   features/<bundle>/    one per bundle: home/ is per user, the rest is the system side
   home/                 Home Manager options and what every user gets
 tests/                  fingerprint.nix, diff.py and matrix.nix
@@ -130,7 +131,7 @@ python3 tests/diff.py /tmp/before.json /tmp/after.json
 
 No output means nothing changed. A changed `/toplevel`, `/etc/profiles/per-user/*` or `/home/*/files` on its own comes from package order and is fine when the sorted package lists match. The GPU and form factor are pinned (AMD desktop), so the result is the same on any machine.
 
-`tests/matrix.nix` evaluates the configuration under other settings (COSMIC, a user without bundles, a second user, laptop with NVIDIA, older NVIDIA, Intel, no GPU, a misspelt bundle, flake location) and lists, per case, the checks that failed:
+`tests/matrix.nix` evaluates the configuration under other settings (Plasma, COSMIC, Stilra, a user without bundles, a second user, laptop with NVIDIA, older NVIDIA, Intel, no GPU, a misspelt bundle, flake location) and lists, per case, the checks that failed:
 
 ```bash
 nix eval --impure --json --expr 'import ./tests/matrix.nix { }'

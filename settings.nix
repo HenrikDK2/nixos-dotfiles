@@ -1,8 +1,9 @@
 {
-  # "plasma" or "cosmic"
-  desktop = "plasma";
+  # "stilra", "plasma", or "cosmic"
+  desktop = "stilra";
 
-  # count (2560x1440: 1.0, 5120x1440: 1.15). To use one fixed scale instead:
+  # Stilra starts at scale 1.0. Plasma derives scale from pixel count
+  # (2560x1440: 1.0, 5120x1440: 1.15). To set a fixed scale:
   # display.scale = 1.25;
 
   users.henrik = {
