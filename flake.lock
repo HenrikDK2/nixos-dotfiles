@@ -245,11 +245,11 @@
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {
-        "lastModified": 1796506388,
-        "narHash": "sha256-CplUatx9MHWcJrt4AfPOmh/H/Y5GELfIsh8dfg3ZH1w=",
+        "lastModified": 1796507466,
+        "narHash": "sha256-gKh5Bo0Y0xr1K3weY50DzPz9vtkcMN0qAeFk043Gy+Q=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "9563ead8bacc9a2b52cb75276e97cbb6f85bf904",
+        "rev": "9e3f87977049c626cd6e04ea1d2af6a96535b639",
         "type": "github"
       },
       "original": {
