@@ -33,7 +33,7 @@ in
       enable = true;
       settings = {
         font = {
-          normal.family = "Monaspace";
+          normal.family = "Monaspace Argon NF";
           size = 14;
         };
         window = {
