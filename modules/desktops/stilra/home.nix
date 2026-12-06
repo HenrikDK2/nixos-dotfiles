@@ -89,6 +89,7 @@ in
         output.scale =
           if osConfig.dotfiles.display.scale == null then 1.15 else osConfig.dotfiles.display.scale;
         terminal = "alacritty";
+        keyboard-layouts = [ "dk" ];
         keybinds."Super+Return" = "terminal";
         # Look registers hotkeys only on GNOME, KDE, Sway and Hyprland; a second launch toggles it.
         keybinds."Alt+Space" = "spawn lookapp";
