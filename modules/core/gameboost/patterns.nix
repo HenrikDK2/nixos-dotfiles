@@ -55,7 +55,10 @@ let
     "^[^ ]*/Games/.+\\.(AppImage|x86_64|i386)( |$)"
     "/steamapps/common/.+\\.(AppImage|x86_64|i386)"
     "Hytale/.*/(HytaleClient|HytaleServer\\.jar)"
-    "[A-Za-z]:/.+\\.exe"
+    # Wine rewrites argv to the Windows command line. Require a drive path
+    # at the start and an executable suffix, so Unix path lists and calls
+    # such as os.execlp in shell arguments do not look like Wine games.
+    "^\"?[A-Za-z]:/.+\\.exe\"?( |$)"
     "ProjectZomboid64"
   ];
 

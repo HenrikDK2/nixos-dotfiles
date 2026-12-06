@@ -28,6 +28,9 @@ game	/home/u/.local/share/Steam/steamapps/common/Proton - Experimental/proton wa
 game	Z:\home\u\Games\witcher3\bin\x64\witcher3.exe
 game	Z:/home/u/Games/witcher3/bin/x64/witcher3.exe
 game	Z:\home\u\Installed Games\Some Game\game.exe
+game	Z:\home\u\Installed Games\Some Game\game.exe -fullscreen
+game	"Z:\home\u\Installed Games\Some Game\game.exe" -fullscreen
+none	Z:/Games/Example/game.exe.backup
 game	/home/u/.local/share/umu/steamrt3/umu-shim /home/u/.local/share/Steam/compatibilitytools.d/GE-Proton9-20/proton waitforexitandrun /home/u/Games/x/game.exe
 excluded	Z:\home\u\Games\Fallout 4\Fallout4Launcher.exe
 excluded	Z:\home\u\Games\Heroic\Game\GameLauncherHelper.exe
@@ -67,6 +70,8 @@ excluded	/home/u/Games/run.sh /home/u/Games/a.x86_64
 none	bash /home/u/Games/start.sh /home/u/Games/a.x86_64
 none	yay -S foo
 none	/usr/bin/python3 /home/u/.local/bin/umu-run /home/u/Games/x/game
+none	/nix/store/hash-bash-interactive/bin/bash -lc taskset -c 1-7 nix develop -c sh -c 'export PYTHONPATH="scripts/lib:/workspace/scripts/journey"; python3 -c "import os; os.execlp(/"scripts/dev/sandbox/", /"scripts/dev/sandbox/")"'
+none	/usr/bin/env PATH=/home/u/bin:/usr/bin /usr/bin/ls /tmp/game.exe
 
 # The name shown when Steam has none (exe= in the flag): the launch target,
 # past Steam's wrappers, up to its .exe or native suffix (paths have spaces),
