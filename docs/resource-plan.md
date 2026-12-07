@@ -137,14 +137,14 @@ Evaluated: the generated file matches upstream except for `Settings=kde`. xdg-de
 `fwupd-refresh` starts the daemon once a day. The daemon loads every plugin and probes every device, then exits after `IdleTimeout`, which defaults to 300 s (`fu-engine.c`). This is a small item: the main gain is starting it weekly instead of daily, as decided.
 
 ```nix
-# modules/core/maintenance.nix, inside the mkIf
+# modules/services/maintenance.nix, inside the mkIf
 services.fwupd.daemonSettings = {
   IdleTimeout = 120;
   DisabledPlugins = [ "modem_manager" ];   # ModemManager is off
 };
 ```
 
-In `modules/core/maintenance.nix`, change the existing line (don't add a second one; two definitions conflict):
+In `modules/services/maintenance.nix`, change the existing line (don't add a second one; two definitions conflict):
 
 ```nix
 (lib.mkIf config.services.fwupd.enable (gated "fwupd-refresh" week))
@@ -176,7 +176,7 @@ All of this lands while Steam, Discord and Thunderbird start.
 Home files are persistent symlinks, so a plain reboot changes nothing that needs an activation. HM's own gcroot records which generation is active:
 
 ```nix
-# modules/core/users.nix (add config and pkgs to the arguments)
+# modules/system/users.nix (add config and pkgs to the arguments)
 systemd.services."home-manager-${username}".serviceConfig.ExecCondition =
   let gen = config.home-manager.users.${username}.home.activationPackage; in
   "${pkgs.writeShellScript "hm-generation-changed" ''
@@ -209,7 +209,7 @@ Don't get the login saving by keeping `last_run_*` across activations instead. o
 The patcher runs Python at every login. Stamp a hash of the config after a run that really patched:
 
 ```nix
-# modules/features/gaming/home/steam.nix (add config and lib to the arguments)
+# modules/bundles/gaming/home/steam.nix (add config and lib to the arguments)
 systemd.user.services.steam-config-patcher.Service = let
   id = builtins.hashString "sha256" (builtins.toJSON config.programs.steam.config);
   stamp = "%S/steam-config-patcher.stamp";
@@ -278,7 +278,7 @@ kwrited is not in this list. Its autostart entry is `Type=Service`, which system
 `insertNameservers` installs `dispatcher.d/02overridedns`, which runs a sh, sed and grep chain on every NetworkManager event (link up and down, DHCP renewals). NetworkManager already writes through openresolv (`rc-manager=resolvconf`), and openresolv can put the same servers first itself:
 
 ```nix
-# modules/core/network.nix: delete the insertNameservers line, then add
+# modules/system/network.nix: delete the insertNameservers line, then add
 networking.resolvconf.extraConfig = "name_servers='1.1.1.1 1.0.0.1'";
 ```
 
@@ -289,7 +289,7 @@ Cloudflare stays first, followed by the DHCP servers, as now. Check `/etc/resolv
 The `connect-ethernet` user service brings up profiles that already have `autoconnect=yes`. NetworkManager does that by itself. After its 4 default retries fail, it only tries again after 5 minutes or when the cable is plugged in again. The script only helps inside that 5-minute gap, and `0` (retry without limit) removes the gap. Then remove `home/services/auto-connect-ethernet`:
 
 ```nix
-# modules/core/network.nix
+# modules/system/network.nix
 networking.networkmanager.settings.main."autoconnect-retries-default" = 0;   # 0 = no limit
 ```
 
@@ -299,7 +299,7 @@ networking.networkmanager.settings.main."autoconnect-retries-default" = 0;   # 0
 
 Upgrades stay daily (decided). But `main.sh` runs `nixos-rebuild boot` even when `flake.lock` did not change. That is a full NixOS and Home Manager evaluation (20–60 s of CPU, a 1.5–3 GB peak) for the same result. Compare against a copy saved after the last *successful* upgrade, so a failed build is still retried.
 
-In `modules/core/auto-update/main.sh`, right after the successful `nix flake update` check and before the commit block (the commit block has early `exit 0` paths):
+In `modules/services/auto-update/main.sh`, right after the successful `nix flake update` check and before the commit block (the commit block has early `exit 0` paths):
 
 ```bash
 # ---------- Skip if nothing changed since the last successful upgrade ----------
@@ -436,7 +436,7 @@ WirePlumber's main profile loads several things that aren't needed:
 PipeWire also loads an X11 bell module and watches D-Bus for jackdbus.
 
 ```nix
-# modules/core/audio.nix (add config and lib to the arguments)
+# modules/system/audio.nix (add config and lib to the arguments)
 services.pipewire.wireplumber.extraConfig."90-trim-monitors"."wireplumber.profiles".main =
   { "monitor.libcamera" = "disabled"; "monitor.alsa-midi" = "disabled"; }
   // lib.optionalAttrs (!config.hardware.bluetooth.enable) { "hardware.bluetooth" = "disabled"; };
@@ -583,8 +583,8 @@ fonts.packages = with pkgs; [ dejavu_fonts liberation_ttf noto-fonts-cjk-sans no
 # modules/desktops/plasma/home/workspace.nix (add pkgs to the arguments)
 wallpaperSlideShow.path = "${pkgs.runCommand "wallpapers" { nativeBuildInputs = [ pkgs.imagemagick ]; } ''
   mkdir $out
-  cp ${./files/Wallpapers}/*.png $out/
-  magick ${./files/Wallpapers}/7.jpg -resize '5120x1440^' -gravity center -extent 5120x1440 -quality 92 $out/7.jpg
+  cp ${../../common/files/Wallpapers}/*.png $out/
+  magick ${../../common/files/Wallpapers}/7.jpg -resize '5120x1440^' -gravity center -extent 5120x1440 -quality 92 $out/7.jpg
 ''}";
 ```
 
@@ -608,10 +608,10 @@ services.journald.settings.Journal = {   # merges with nixpkgs' default Audit = 
 ### 2.10 Boot path
 
 ```nix
-# modules/core/network.nix
+# modules/system/network.nix
 networking.nftables.enable = true;     # one atomic `nft -f` instead of ~50 iptables calls on the sysinit path
 
-# modules/core/boot.nix
+# modules/system/boot.nix
 boot.bcache.enable = false;            # probe-bcache runs for every block device, in the initrd and after
 boot.loader.timeout = 1;               # 5 s by default; hold a key for the menu
 boot.consoleLogLevel = 3;              # emitted as loglevel=3 after kernelParams, so it wins over quiet's level
@@ -637,7 +637,7 @@ Every value in `system-tuning/script.sh` is static, and `is_laptop` can be `conf
 No key needs `lib.mkForce`. NixOS sets `kptr_restrict`, `max_map_count`, `disable_ipv6` and `core_pattern` with mkDefault. `net.core.rmem_max`/`wmem_max` take the highest value defined, so mkForce would only throw away a higher value from another module. Evaluated: the folded set renders the same values as the script.
 
 ```nix
-# modules/core/system-tuning.nix
+# modules/performance/system-tuning.nix
 { lib, helpers, ... }: {
   boot.kernel.sysctl = {
     "vm.compaction_proactiveness" = 0;
@@ -668,8 +668,8 @@ One ordering change to check: the script ran after NetworkManager, while systemd
 | Change | Where | Gain | Note |
 |---|---|---|---|
 | `MALLOC_ARENA_MAX=2` for lactd | `systemd.services.lactd.environment.MALLOC_ARENA_MAX = "2";` | Fewer fragmented glibc arenas | lactd is in `systemd.packages`, so it gets a drop-in by itself. Not for plasmashell or kded6: they pass their environment to every app they launch. |
-| `nix.daemonCPUSchedPolicy = "batch"; nix.daemonIOSchedClass = "idle";` | `modules/core/nix.nix` | Your own `nix build`/`nix shell` builds stop competing with the game and desktop | Root jobs already run in `background.slice`. The I/O class only matters on SATA disks; NVMe with the `none` scheduler ignores it. |
-| `systemd.slices.background.sliceConfig.MemoryHigh = "4G";` | `modules/core/maintenance.nix` | Upgrades, GC and optimise reclaim within their own cgroup first, instead of evicting the desktop's and Steam's page cache | Throttles, never kills. Counts anonymous memory as well as page cache; an absolute size that an evaluation (1.5–3 GB) fits in on any machine. |
+| `nix.daemonCPUSchedPolicy = "batch"; nix.daemonIOSchedClass = "idle";` | `modules/system/nix.nix` | Your own `nix build`/`nix shell` builds stop competing with the game and desktop | Root jobs already run in `background.slice`. The I/O class only matters on SATA disks; NVMe with the `none` scheduler ignores it. |
+| `systemd.slices.background.sliceConfig.MemoryHigh = "4G";` | `modules/services/maintenance.nix` | Upgrades, GC and optimise reclaim within their own cgroup first, instead of evicting the desktop's and Steam's page cache | Throttles, never kills. Counts anonymous memory as well as page cache; an absolute size that an evaluation (1.5–3 GB) fits in on any machine. |
 | `services.upower.noPollBatteries = lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") true;` | `modules/desktops/common/system.nix` | Periodic peripheral battery refresh | HID batteries report by uevent |
 | `networking.networkmanager.unmanaged = lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") [ "type:wifi" ];` | `network.nix` | No Wi-Fi scans, and wpa_supplicant is never D-Bus activated | **Not applied.** Only after `nmcli device` shows no Wi-Fi device on the desktop; otherwise it leaves Wi-Fi offline. |
 | udev hdparm rule: `ACTION=="add"` instead of `"add\|change"` | `udev.nix` | A few forks per trigger | |
@@ -832,7 +832,7 @@ Only effects that were loaded are unloaded, and only those are loaded again. An 
 
 ## Phase 4: kernel and systemd manager
 
-Into the existing blocks in `modules/core/boot.nix` (a second `boot.kernelParams` or `boot.blacklistedKernelModules` in the same file is a duplicate-attribute error):
+Into the existing blocks in `modules/system/boot.nix` (a second `boot.kernelParams` or `boot.blacklistedKernelModules` in the same file is a duplicate-attribute error):
 
 ```nix
 # existing boot.kernelParams list, add:
@@ -849,7 +849,7 @@ DefaultIPAccounting = false;  # nixpkgs sets it true with mkDefault
 "vm.watermark_boost_factor" = 0;   # with zram: no reclaim bursts after fragmentation events
 ```
 
-In another file, for example `modules/core/bluetooth.nix`:
+In another file, for example `modules/hardware/bluetooth.nix`:
 
 ```nix
 boot.blacklistedKernelModules = lib.optionals (!config.hardware.bluetooth.enable) [ "btusb" "bluetooth" ];
@@ -860,7 +860,7 @@ What each does:
 - **IP accounting:** turning it off removes two BPF programs per unit (ingress and egress) that run on every packet at each cgroup level. That is about 1–3% of a core during a 1 Gbit/s Steam download, plus 1–2 MB.
 - **Modules:** blacklist `kvm_amd` and `kvm` too, but only if no VMs or emulators are used. Check `lsmod` first; modules that aren't loaded cost nothing.
 
-**threadIrqs follows xhciIrqPriority** (decided). In `modules/core/latency.nix`, set `threadIrqs`'s `default = config.latency.xhciIrqPriority.enable;`. Evaluated: no recursion, and `threadirqs` leaves the command line while `xhciIrqPriority` is off. That saves one thread wake-up and two context switches per interrupt (8,000/s with an 8 kHz mouse), about 0.2–1% of a core. Update latency.md's table row to "follows `xhciIrqPriority`" and measure as latency.md describes.
+**threadIrqs follows xhciIrqPriority** (decided). In `modules/performance/latency.nix`, set `threadIrqs`'s `default = config.latency.xhciIrqPriority.enable;`. Evaluated: no recursion, and `threadirqs` leaves the command line while `xhciIrqPriority` is off. That saves one thread wake-up and two context switches per interrupt (8,000/s with an 8 kHz mouse), about 0.2–1% of a core. Update latency.md's table row to "follows `xhciIrqPriority`" and measure as latency.md describes.
 
 **Give back huge pages that are mostly empty.** The CachyOS kernel uses THP=always with `max_ptes_none = 511` (check on the machine; the stub hides the kernel config). With 511:
 
@@ -900,15 +900,15 @@ A second pass over areas round 1 didn't cover: system services, rebuild and boot
 
 | Change | Where | Saves | Loses |
 |---|---|---|---|
-| `sysctl.vm.mem_profiling=never` on the kernel command line. nixpkgs' common kernel config turns memory-allocation profiling on by default for kernels ≥ 6.10; CachyOS and Arch leave it off. | `modules/core/boot.nix` | About 0.2% of RAM in `page_ext` from boot (~32 MB on 16 GB) plus slab extension vectors (none at all with `cgroup.memory=nokmem`), and a counter update on every page and slab allocation | `/proc/allocinfo` reports nothing (only kernel developers read it) |
-| khugepaged `defrag` 0: collapses use free 2 MiB blocks only, without direct reclaim into zram or compaction | `modules/core/kernel-trim.nix` (the existing `thp-max-ptes` oneshot) | Under memory pressure only: khugepaged no longer pushes other apps into zram or migrates foreground pages to build a huge page | Fewer collapses on fragmented memory after long uptimes. Page-fault THP (`defrag` = `madvise`, latency.md) is unchanged. |
-| pipewire-pulse: `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576` | `modules/core/audio.nix` | 4–8 MB: each stream's 4 MiB ring buffer goes back to the kernel when the stream closes, and short streams (notification sounds) no longer cost a fully memset 4 MiB. glibc's sliding threshold otherwise moves them onto the heap after the first one is freed. | Nothing. pipewire-pulse starts no other programs, and its realtime thread never allocates. |
-| qBittorrent `Session\DiskQueueSize` = 64 MiB | `modules/features/downloads/home/qBittorrent` (crudini step and seed) | ~30 MB lower peak RSS while downloading. libtorrent 2.1 raised the default to 100 MiB (from 1 MiB). | 64 rather than 32 MiB keeps big pieces on fast links at full speed. |
+| `sysctl.vm.mem_profiling=never` on the kernel command line. nixpkgs' common kernel config turns memory-allocation profiling on by default for kernels ≥ 6.10; CachyOS and Arch leave it off. | `modules/system/boot.nix` | About 0.2% of RAM in `page_ext` from boot (~32 MB on 16 GB) plus slab extension vectors (none at all with `cgroup.memory=nokmem`), and a counter update on every page and slab allocation | `/proc/allocinfo` reports nothing (only kernel developers read it) |
+| khugepaged `defrag` 0: collapses use free 2 MiB blocks only, without direct reclaim into zram or compaction | `modules/performance/kernel-trim.nix` (the existing `thp-max-ptes` oneshot) | Under memory pressure only: khugepaged no longer pushes other apps into zram or migrates foreground pages to build a huge page | Fewer collapses on fragmented memory after long uptimes. Page-fault THP (`defrag` = `madvise`, latency.md) is unchanged. |
+| pipewire-pulse: `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=1048576` | `modules/system/audio.nix` | 4–8 MB: each stream's 4 MiB ring buffer goes back to the kernel when the stream closes, and short streams (notification sounds) no longer cost a fully memset 4 MiB. glibc's sliding threshold otherwise moves them onto the heap after the first one is freed. | Nothing. pipewire-pulse starts no other programs, and its realtime thread never allocates. |
+| qBittorrent `Session\DiskQueueSize` = 64 MiB | `modules/bundles/downloads/home/qBittorrent` (crudini step and seed) | ~30 MB lower peak RSS while downloading. libtorrent 2.1 raised the default to 100 MiB (from 1 MiB). | 64 rather than 32 MiB keeps big pieces on fast links at full speed. |
 
 ### R2.2 Boot, disks and local builds
 
-- **`rootflags=noatime` removed** (`modules/core/boot.nix`). It never did anything: NixOS boots with `root=fstab`, and systemd-fstab-generator uses `rootflags` only for a `root=` device. Mounts keep the kernel default, `relatime` (atime written at most once a day per file). Real `noatime` was tried and left out; see [Considered and left out](#considered-and-left-out).
-- **Performance governor without cpupower** (`modules/core/boot.nix`). `powerManagement.cpuFreqGovernor` installs cpupower, which nixpkgs builds from the kernel's own source tree. For the CachyOS kernel that tree is on no binary cache, so every kernel update (about weekly) downloaded the kernel source, unpacked and patched about 1.5 GB, and compiled cpupower. `cpu-governor.service` writes `performance` to the same sysfs files at the same point in boot. Lost: the `cpupower` command (`nix shell nixpkgs#linuxPackages.cpupower` when needed).
+- **`rootflags=noatime` removed** (`modules/system/boot.nix`). It never did anything: NixOS boots with `root=fstab`, and systemd-fstab-generator uses `rootflags` only for a `root=` device. Mounts keep the kernel default, `relatime` (atime written at most once a day per file). Real `noatime` was tried and left out; see [Considered and left out](#considered-and-left-out).
+- **Performance governor without cpupower** (`modules/system/boot.nix`). `powerManagement.cpuFreqGovernor` installs cpupower, which nixpkgs builds from the kernel's own source tree. For the CachyOS kernel that tree is on no binary cache, so every kernel update (about weekly) downloaded the kernel source, unpacked and patched about 1.5 GB, and compiled cpupower. `cpu-governor.service` writes `performance` to the same sysfs files at the same point in boot. Lost: the `cpupower` command (`nix shell nixpkgs#linuxPackages.cpupower` when needed).
 - **unrar without libunrar.so** (`modules/desktops/common/home/default.nix`). unrar is unfree, so it is never on cache.nixos.org and is compiled here after every stdenv change. nixpkgs compiles its sources twice, the second time for `libunrar.so`, which nothing here loads (Ark runs the `unrar` binary; winetricks uses unrar-free). Building only the binary takes ~49 s of CPU instead of ~96 s per rebuild; `bin/unrar` is byte-identical. Lost: `lib/libunrar.so` in the user profile (`/etc/profiles/per-user/<user>/lib`).
 - **Mesa shader cache 5 GB** (`modules/hardware/gpu.nix`, `MESA_SHADER_CACHE_MAX_SIZE`). The per-user cache is shared by the desktop, Faugus/umu games and Minecraft, and at the 1 GB default a large game evicts its own shaders and compiles them again on the next run. Steam games have their own per-game cache, for which Steam already sets 5G. Disk only; the cache index is a fixed 1.3 MB.
 
@@ -926,7 +926,7 @@ A second pass over areas round 1 didn't cover: system services, rebuild and boot
 
 ### R2.5 Steam default Proton without steam-config-nix
 
-Decided: the `steam-config-nix` flake input and its Python patcher are gone. `steam-set-default-proton` (in `modules/features/gaming/home/steam.nix`, with `set-default-proton.awk`) writes only the default compatibility tool into `config.vdf`:
+Decided: the `steam-config-nix` flake input and its Python patcher are gone. `steam-set-default-proton` (in `modules/bundles/gaming/home/steam.nix`, with `set-default-proton.awk`) writes only the default compatibility tool into `config.vdf`:
 
 - it runs at login, ordered before Steam's autostart unit;
 - it matches block names regardless of case (some installs write `"valve"`), as the old patcher did;

@@ -38,7 +38,7 @@ The new generation is used from the next reboot. Later changes are applied with 
 }
 ```
 
-- **`desktop`**: `"stilra"` (default), `"plasma"`, or `"cosmic"`. With Stilra, select Plasma in SDDM's session menu for a fallback.
+- **`desktop`**: `"stilra"` (default), `"plasma"`, or `"cosmic"`.
 - **`users.<name>`**: one entry per account.
   - `initialPassword` is only used when the account is created. Set your own with `passwd` afterwards; changing it here later does nothing.
   - `groups`: extra groups (`wheel` for sudo, `networkmanager` to change networks).
@@ -103,20 +103,25 @@ flake.nix               nixosConfigurations.nixos, from settings.nix and modules
 lib/                    module discovery and hardware detection
 modules/
   options.nix           every dotfiles.* option settings.nix can set
-  core/                 always on: boot, kernel and latency tuning, GameBoost, audio,
-                        network, Nix, maintenance, auto-update, users, shell, nix-session
-  hardware/             GPU vendor settings and peripherals, from detection
-  desktops/common/      shared by all desktops: services, fonts, printing, autostart, cursor
+  system/               boot, audio, networking, Nix, accounts, and login shell
+  system/tools/         system-wide tools, including nix-session
+  services/             GameBoost, automatic updates, and scheduled maintenance
+  performance/          latency, kernel and sysctl tuning, swap
+  hardware/             GPU detection and configuration, peripheral udev rules
+  desktops/common/      shared desktop services, fonts, printing, autostart, cursor
+  desktops/common/files/ shared wallpaper assets for Plasma and Stilra
   desktops/plasma/      KDE Plasma, configured with plasma-manager; display fit at login
   desktops/cosmic/      COSMIC
-  desktops/stilra/      Stilra, with Plasma as a selectable fallback
-  features/<bundle>/    one per bundle: home/ is per user, the rest is the system side
+  desktops/stilra/      Stilra compositor, greeter, and session settings
+  bundles/<bundle>/     optional app bundles: home/ is per user, system.nix is system-wide
   home/                 Home Manager options and what every user gets
 tests/                  fingerprint.nix, diff.py and matrix.nix
 docs/                   latency.md (input/display latency), resource-plan.md
 ```
 
-Every module is always imported and switches itself on from the `dotfiles.*` options (`lib.mkIf`). A path with a `home` folder in it (or a file named `home.nix`) is a Home Manager module, shared by every user; everything else is a NixOS module. A folder with a `default.nix` contributes only that file, which imports its siblings.
+The flake discovers modules recursively. Conditional modules use the `dotfiles.*` options to decide when to apply. A path with a `home` folder in it (or a file named `home.nix`) is a Home Manager module shared by every user. Other discovered modules are NixOS modules. A folder with a `default.nix` contributes that entry point, which can import its siblings. Discovery skips `files/` and hidden directories.
+
+GameBoost runs as a system service independently of the optional gaming bundle.
 
 ## Testing a change
 

@@ -17,7 +17,7 @@ Already in place before these changes: GameBoost's priority, I/O, cgroup, GPU po
 
 ## Switches
 
-All in `modules/core/latency.nix`, set from any system module:
+All in `modules/performance/latency.nix`, set from any system module:
 
 ```nix
 latency.protonLowLatency.vrr = true;

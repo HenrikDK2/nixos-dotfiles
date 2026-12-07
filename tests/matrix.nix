@@ -130,14 +130,14 @@ let
           && !cfg.services.displayManager.sddm.enable;
         default-session = cfg.services.displayManager.defaultSession == "stilra";
         stilra-session = elem "stilra" cfg.services.displayManager.sessionData.sessionNames;
-        plasma-fallback = cfg.services.desktopManager.plasma6.enable
-          && elem "plasma" cfg.services.displayManager.sessionData.sessionNames;
+        no-plasma = !cfg.services.desktopManager.plasma6.enable
+          && !elem "plasma" cfg.services.displayManager.sessionData.sessionNames;
         no-cosmic = !cfg.services.desktopManager.cosmic.enable && !cfg.services.displayManager.cosmic-greeter.enable;
         no-plasma-greeter = !cfg.services.displayManager.plasma-login-manager.enable;
         no-lightdm = !cfg.services.xserver.displayManager.lightdm.enable;
         no-plasma-manager = !(hm cfg "tester").programs.plasma.enable;
         portals = hasPkg "wm-portal" cfg.xdg.portal.configPackages
-          && hasPkg "plasma-workspace" cfg.xdg.portal.configPackages;
+          && !hasPkg "plasma-workspace" cfg.xdg.portal.configPackages;
         power-profiles = cfg.services.power-profiles-daemon.enable;
         upower = cfg.services.upower.enable;
         fwupd = cfg.services.fwupd.enable;

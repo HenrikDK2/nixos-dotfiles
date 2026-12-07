@@ -2,8 +2,7 @@
 
 let
   isLaptop = osConfig.dotfiles.hardware.formFactor == "laptop";
-  # Stilra launches configured apps itself. The common XDG entries also
-  # serve the Plasma fallback session.
+  # Stilra launches configured apps itself.
   autostart = lib.mapAttrs' (name: app: lib.nameValuePair "app ${name}" {
     delay = "${toString app.delay}s";
     start._words = [ "${pkgs.bash}/bin/bash" "-c" (
@@ -19,7 +18,7 @@ in
 
   config = lib.mkIf (osConfig.dotfiles.desktop == "stilra") {
     home.packages = [
-      pkgs.lookapp-lto-x86_64-v3
+      pkgs.btop
       pkgs.monaspace.static
       # Same Nerd Font fallback as the Konsole module, without the 670 MB superfamily.
       (pkgs.runCommandLocal "monaspace-argon-nf" { } ''
@@ -92,18 +91,20 @@ in
         output.scale =
           if osConfig.dotfiles.display.scale == null then 1.15 else osConfig.dotfiles.display.scale;
         terminal = "alacritty";
+        launcher = "stilra-seek";
         keyboard-layouts = [ "dk" ];
         keybinds."Super+Return" = "terminal";
-        # Look registers hotkeys only on GNOME, KDE, Sway and Hyprland; a second launch toggles it.
-        keybinds."Alt+Space" = "spawn lookapp";
+        keybinds."Mod+Space" = "launcher";
+        # Stilra expects the evdev code for Delete (KEY_DELETE = 111).
+        keybinds."Ctrl+Alt+code111" = "spawn ${lib.getExe config.programs.alacritty.package} -e ${lib.getExe pkgs.btop}";
         panel = {
           enabled = true;
           dock = [ "Alacritty" "firefox" "files" ];
         };
-        # Same slideshow as Plasma (plasma/home/workspace.nix): the wallpapers folder,
-        # changing every 20 minutes. Stilra crops each image to the monitor itself.
+        # Use the shared Plasma and Stilra wallpaper collection.
+        # Stilra crops each image to the monitor.
         wallpaper = {
-          path = "${../plasma/home/files/Wallpapers}";
+          path = "${../common/files/Wallpapers}";
           mode = "fill";
           color = "#1e1e2e";
           interval = "20m";

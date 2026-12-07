@@ -49,7 +49,7 @@ pkgs.testers.runNixOSTest {
   name = "gameboost";
 
   nodes.machine = { lib, ... }: {
-    imports = [ ../modules/core/gameboost ];
+    imports = [ ../modules/services/gameboost ];
 
     options = {
       dotfiles.desktop = lib.mkOption { type = lib.types.str; default = "none"; };

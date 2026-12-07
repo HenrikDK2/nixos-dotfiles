@@ -6,7 +6,7 @@
 
 **What GameBoost does today**
 
-- `gameboostd` is about 1,200 lines of C (`modules/core/gameboost/src/gameboostd.c`), uses about 220 KB of PSS, and runs at SCHED_IDLE / nice 19. It subscribes to proc-connector `PROC_EVENT_EXEC`. It checks each new process 1 s after its exec against one game ERE and one exclusion ERE. On a hit it runs a full `/proc` scan and enters game mode (`enter_game_mode`, gameboostd.c:741-766).
+- `gameboostd` is about 1,200 lines of C (`modules/services/gameboost/src/gameboostd.c`), uses about 220 KB of PSS, and runs at SCHED_IDLE / nice 19. It subscribes to proc-connector `PROC_EVENT_EXEC`. It checks each new process 1 s after its exec against one game ERE and one exclusion ERE. On a hit it runs a full `/proc` scan and enters game mode (`enter_game_mode`, gameboostd.c:741-766).
 - On entry it writes `/run/gameboost/running.flag`, spawns `start.sh PID…` and `notify.sh`, sends `IGNORE` to the connector and blocks on a single pidfd for `pid[0]` (gameboostd.c:704-711, 1120-1123).
 - `start.sh` applies about 17 tweaks: nice/ionice/cpu.weight, SATA/NVMe/PCIe power management, CPU (PPD hold or sysfs), GPU, PM QoS, CUPS, the background.slice freeze, deprioritisation, reclaim, desktop trims, the render-thread slice and the steamwebhelper pageout. It records originals in `/run/gameboost/state` and then stays resident for about 90 s for its follow-ups at +10, +30, +60 and +90 s (start.sh:389-401).
 - When the tracked pid exits, the daemon rescans. It either switches tracking silently, without re-running start.sh (gameboostd.c:1014-1020), or calls `leave_game_mode`: unlink the flag, spawn `exit.sh` without waiting, and resume detection straight away (gameboostd.c:768-779).
@@ -178,7 +178,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
     - the fast path: `set_matches(&games)` and `set_matches(&excls)` separately, using split_alts, the literal and seq gates and lazy regcomp, exactly as in production;
     - the oracle: `regexec` of the whole game ERE and the whole exclusion ERE, compiled once (as `-n` does at 1071-1083).
   - It prints a three-way verdict, `game` / `excluded` / `none`. Fast/oracle disagreement prints `DIFF` and exits 2. An expectation mismatch exits 1.
-  - Corpus: `modules/core/gameboost/tests/cmdlines.tsv`, added to the package fileset (default.nix:9-14 is currently `./src` and `./scripts` only). Initial lines:
+  - Corpus: `modules/services/gameboost/tests/cmdlines.tsv`, added to the package fileset (default.nix:9-14 is currently `./src` and `./scripts` only). Initial lines:
     - Steam reaper lines: native, Proton, and one whose target is `…/Fallout4Launcher.exe`;
     - `proton waitforexitandrun`;
     - umu;
@@ -202,7 +202,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
 
 - **Goal:** a bad pattern fails the build instead of putting the service into a Restart loop at boot. Pattern edits no longer recompile the C. This closes resource-plan.md:41/:674.
 - **Design:**
-  - New file `modules/core/gameboost/patterns.nix`: plain lists `games` and `excludes`, copied from main.sh:19-32 and :34-81. This is built-in module data, **not** a `dotfiles.*` option and not a `settings.nix` key, so detection needs no configuration.
+  - New file `modules/services/gameboost/patterns.nix`: plain lists `games` and `excludes`, copied from main.sh:19-32 and :34-81. This is built-in module data, **not** a `dotfiles.*` option and not a `settings.nix` key, so detection needs no configuration.
   - Slash tolerance in Nix: a bracket-aware `foldl'` over `lib.stringToCharacters`.
     - Outside brackets, `/` becomes `[/\]`.
     - **Inside brackets, `/` becomes `/\`** (adding the other separator to the class).

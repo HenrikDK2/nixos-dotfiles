@@ -1,5 +1,5 @@
 # USB IDs of the input devices this config sets up by name: udev access and
-# power rules (modules/core/udev.nix, modules/core/latency.nix) and Plasma's
+# power rules (modules/hardware/udev.nix, modules/performance/latency.nix) and Plasma's
 # per-mouse settings. Plain data; lives outside modules/ so importModules
 # doesn't take it for a module. IDs are as `lsusb` prints them.
 {

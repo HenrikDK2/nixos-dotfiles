@@ -7,28 +7,6 @@ readonly POL="SquareEnix/FINAL FANTASY XI"
 readonly BACKUP_DIR="$HOME/FFXI_BACKUP"
 readonly ARCHIVE="$HOME/FFXI_BACKUP.7z"
 
-# XIris 1.0.6 (https://github.com/KraturLabs/XIris) is installed by copying
-# these files beside pol.exe or the game loader. xiris.ini holds its settings.
-readonly XIRIS_FILES=(
-	d3d8.dll
-	xiris-helper.exe
-	nvngx_dlss.dll
-	nvngx_dlssd.dll
-	nvngx_dlssg.dll
-	amd_fidelityfx_loader_dx12.dll
-	amd_fidelityfx_upscaler_dx12.dll
-	amd_fidelityfx_framegeneration_dx12.dll
-	amd_fidelityfx_denoiser_dx12.dll
-	xiris.ini
-)
-# Folders, relative to the game dir, where XIris may be installed. Windower
-# (and its addons/xiris) is already backed up as a whole.
-readonly XIRIS_DIRS=(
-	"SquareEnix/PlayOnlineViewer"
-	"$POL"
-	.
-)
-
 die() { echo "$*" >&2; exit 1; }
 
 library_dirs() {
@@ -89,13 +67,7 @@ locate() {
 
 # Relative paths, under the game dir, of the files we care about
 backup_items() {
-	local dir file
 	printf '%s\n' settings.xml Windower "$POL/USER" "$POL"/Tools*
-	for dir in "${XIRIS_DIRS[@]}"; do
-		for file in "${XIRIS_FILES[@]}"; do
-			if [ "$dir" = . ]; then echo "$file"; else echo "$dir/$file"; fi
-		done
-	done
 }
 
 # Copy the files we care about from $1 to $2, keeping relative paths, and
@@ -117,29 +89,11 @@ transfer() {
 	popd >/dev/null
 }
 
-# Say which XIris files were found, so a half-installed copy stands out
-report_xiris() {
-	local dir file found missing
-	for dir in "${XIRIS_DIRS[@]}"; do
-		[ -e "$1/$dir/d3d8.dll" ] || [ -e "$1/$dir/xiris-helper.exe" ] || continue
-		missing=()
-		found=0
-		for file in "${XIRIS_FILES[@]}"; do
-			[ "$file" = xiris.ini ] && continue # settings: optional
-			if [ -e "$1/$dir/$file" ]; then found=$((found + 1)); else missing+=("$file"); fi
-		done
-		echo "XIris files in '$dir': $found of $((${#XIRIS_FILES[@]} - 1))"
-		if [ "${#missing[@]}" -gt 0 ]; then
-			echo "  Not found (fine if this isn't XIris, e.g. dgVoodoo): ${missing[*]}"
-		fi
-	done
-}
-
 write_installer() {
 	{
 		echo '#!/bin/bash'
 		echo 'set -euo pipefail'
-		declare -p GAME DEFAULT_APP_ID POL XIRIS_FILES XIRIS_DIRS
+		declare -p GAME DEFAULT_APP_ID POL
 		declare -f die library_dirs find_in_libraries app_id locate backup_items transfer
 		cat <<'EOS'
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
@@ -185,7 +139,6 @@ main() {
 		die "Nothing to back up in $FFXI_DIR."
 	fi
 	echo "$COPIED items copied."
-	report_xiris "$FFXI_DIR"
 
 	write_installer
 	keep_old_archive

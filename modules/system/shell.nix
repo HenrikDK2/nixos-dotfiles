@@ -11,7 +11,7 @@
 
     shellAliases = {
       # Works from any directory: the checkout is dotfiles.flakeDir.
-      # --no-reexec: see auto-update/default.nix.
+      # --no-reexec: see modules/services/auto-update/default.nix.
       nix-switch = "sudo nixos-rebuild switch --impure --no-reexec --flake ${config.dotfiles.flakeDir}#nixos";
     };
 
