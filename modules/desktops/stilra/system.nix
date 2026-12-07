@@ -4,7 +4,17 @@
   imports = [ inputs.stilra.nixosModules.stilra ];
 
   config = lib.mkIf (config.dotfiles.desktop == "stilra") {
+    # The pinned Stilra profiler still looks up perf in linuxPackages.
+    # Remove this overlay once Stilra uses pkgs.perf directly.
+    nixpkgs.overlays = [
+      (final: prev: {
+        linuxPackages = prev.linuxPackages // { inherit (final) perf; };
+      })
+    ];
+
     programs.stilra.enable = true;
+    # Let the user manager enforce CPU sets on Paseo and its agent processes.
+    systemd.services."user@".serviceConfig.Delegate = "cpu cpuset memory pids";
     programs.ssh.enableAskPassword = true;
     programs.ssh.askPassword = lib.mkForce (toString (pkgs.writeShellScript "desktop-ssh-askpass" ''
       if [ "''${XDG_CURRENT_DESKTOP:-}" = wm ] && [ -x /run/current-system/sw/bin/stilra-ssh-askpass ]; then
