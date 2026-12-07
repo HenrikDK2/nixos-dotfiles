@@ -2,15 +2,26 @@
 
 let
   isLaptop = osConfig.dotfiles.hardware.formFactor == "laptop";
+  tileSlots = {
+    thunderbird = 1;
+    discord = 2;
+    steam = 3;
+  };
+  placement = slot: {
+    workspace = 2;
+    tile-slot = slot;
+    silent = true;
+  };
   # Stilra launches configured apps itself.
-  autostart = lib.mapAttrs' (name: app: lib.nameValuePair "app ${name}" {
-    delay = "${toString app.delay}s";
+  autostart = lib.mapAttrs' (name: app: lib.nameValuePair "app ${name}" ({
     start._words = [ "${pkgs.bash}/bin/bash" "-c" (
       lib.optionalString (isLaptop && app.onlyOnAC)
         "${pkgs.systemd}/bin/systemd-ac-power || exit 0; "
       + "exec ${app.exec}"
     ) ];
-  }) config.dotfiles.autostart;
+  } // (if tileSlots ? ${name} then placement tileSlots.${name} else {
+    delay = "${toString app.delay}s";
+  }))) config.dotfiles.autostart;
 in
 
 {
@@ -91,7 +102,11 @@ in
     programs.stilra = {
       enable = true;
       # All Stilra components are enabled by default by the upstream modules.
-      settings = autostart // {
+      settings = autostart
+        // lib.optionalAttrs (config.dotfiles.autostart ? steam) {
+          "app Steam" = placement tileSlots.steam;
+        }
+        // {
         output.scale =
           if osConfig.dotfiles.display.scale == null then 1.15 else osConfig.dotfiles.display.scale;
         terminal = "alacritty";

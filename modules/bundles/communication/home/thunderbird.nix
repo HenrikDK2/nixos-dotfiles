@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, osConfig, ... }:
 
 {
   config = lib.mkIf (lib.elem "communication" config.dotfiles.bundles) {
@@ -45,17 +45,18 @@
           };
         };
 
-        ExtensionSettings = {
-          "farahats9@yahoo.com" = {
+        ExtensionSettings."farahats9@yahoo.com" =
+          if osConfig.dotfiles.desktop == "stilra" then {
+            installation_mode = "blocked";
+          } else {
             install_url = "https://addons.thunderbird.net/thunderbird/downloads/latest/simple-startup-minimizer/latest.xpi";
             installation_mode = "force_installed";
           };
-        };
       };
     };
 
     # finalPackage, not pkgs.thunderbird: only it carries the policies above
-    # (telemetry off, startup minimizer).
+    # (telemetry off, startup minimizer on tray-based desktops).
     dotfiles.autostart.thunderbird = {
       name = "Thunderbird";
       exec = "${config.programs.thunderbird.finalPackage}/bin/thunderbird";

@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, osConfig, pkgs, ... }:
 
 {
   imports = [ ./thunderbird.nix ];
@@ -10,7 +10,8 @@
 
     dotfiles.autostart.discord = {
       name = "Discord";
-      exec = "${pkgs.discord}/bin/discord --start-minimized";
+      exec = "${pkgs.discord}/bin/discord"
+        + lib.optionalString (osConfig.dotfiles.desktop != "stilra") " --start-minimized";
     };
   };
 }

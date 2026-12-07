@@ -1,6 +1,7 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, osConfig, pkgs, ... }:
 
 let
+  isStilra = osConfig.dotfiles.desktop == "stilra";
   # Default compatibility tool for all Steam titles (Steam > Settings >
   # Compatibility). Steam's own list can still override it per game.
   defaultCompatTool = "proton-cachyos-x86_64-v3";
@@ -55,12 +56,13 @@ in
 
     # stdout/stderr to /dev/null: Steam prints constantly and keeps its own
     # logs in ~/.local/share/Steam/logs, so the journal copy is just writes.
-    # onlyOnAC: laptops don't start Steam when logging in on battery. Checked
-    # only at login; plugging in later doesn't start it.
+    # Other desktops skip Steam on laptops logging in on battery.
     dotfiles.autostart.steam = {
       name = "Steam";
-      exec = "${pkgs.steam}/bin/steam -silent >/dev/null 2>&1";
-      onlyOnAC = true;
+      exec = "${pkgs.steam}/bin/steam"
+        + lib.optionalString (!isStilra) " -silent"
+        + " >/dev/null 2>&1";
+      onlyOnAC = !isStilra;
     };
 
     # Expose CachyOS Proton to Steam.
