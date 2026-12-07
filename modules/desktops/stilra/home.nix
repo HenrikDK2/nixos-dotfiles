@@ -41,6 +41,10 @@ in
         window = {
           opacity = 0.7;
           blur = true;
+          padding = {
+            x = 8;
+            y = 8;
+          };
         };
         # The Konsole "Clean" scheme (plasma/home/konsole.nix): Faint maps to dim, Intense to bright.
         colors = {
