@@ -3,9 +3,7 @@
 let
   inherit (helpers.peripherals) wooting;
 
-  # Logged-in users get access to the keyboards (uaccess), for Wootility and
-  # other configuration tools. Legacy firmware: the raw HID node and the USB
-  # device in normal mode, the HID node in update mode.
+  # uaccess for Wootility and other config tools.
   wootingLegacyRules = k: ''
     # ${k.name} Legacy
     SUBSYSTEM=="hidraw", ATTRS{idVendor}=="${k.vendor}", ATTRS{idProduct}=="${k.product}", TAG+="uaccess"
@@ -22,9 +20,7 @@ in
   ];
 
   services.udev.extraRules = lib.concatStringsSep "\n" (
-    # 1. SATA / HDD POWER MANAGEMENT
-    # Desktops only: laptops keep the kernel and drive defaults (link power
-    # saving, HDD spin-down) for battery life.
+    # SATA/HDD power: desktops only; laptops keep power saving.
     lib.optional (!host.isLaptop) ''
       # SATA Active Link Power Management
       ACTION=="add", SUBSYSTEM=="scsi_host", KERNEL=="host*", ATTR{link_power_management_policy}=="*", ATTR{link_power_management_policy}="max_performance"
@@ -34,15 +30,8 @@ in
       ACTION=="add", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTRS{id/bus}=="ata", RUN+="${pkgs.hdparm}/bin/hdparm -B 254 -S 0 /dev/%k"
     ''
   ++ [
-    # 2. STORAGE SCHEDULERS
-    # Each write is skipped when the disk already has that scheduler (the
-    # bracketed entry). The kernel freezes the queue on every write, even an
-    # unchanged one, stalling I/O to that disk for 15-30 ms, and writing
-    # "none" also runs modprobe for "none-iosched". Change events follow
-    # every close of a writable open (60-block.rules "watch"), so this is
-    # not only at boot. With BFQ a module (nixpkgs common-config), the
-    # kernel already defaults NVMe to none and single-queue disks to
-    # mq-deadline; on any other default the write still happens.
+    # I/O schedulers. Skip the write if already set: each write freezes the
+    # queue for 15-30 ms, and change events fire on every writable close.
     ''
       # HDD -> BFQ
       ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}!="*[[]bfq[]]*", ATTR{queue/scheduler}="bfq"
@@ -55,7 +44,7 @@ in
     ''
   ]
 
-  # 3. WOOTING KEYBOARDS
+  # Wooting keyboards
   ++ map wootingLegacyRules wooting.legacy
   ++ [
     ''

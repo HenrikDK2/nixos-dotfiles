@@ -1,8 +1,5 @@
-# The four standard styles of Monaspace Argon NF, without the rest of the
-# 670 MB Nerd Font superfamily. fastfetch's Kernel, Packages and CPU icons
-# are Nerd Font glyphs that fontconfig takes from this font by fallback
-# (Symbols Nerd Font draws them about 1.4x larger, not fitted to the
-# terminal cell), and the Stilra terminal uses it directly.
+# Monaspace Argon NF's 4 styles, not the 670 MB superfamily. Stilra's terminal
+# font, and fastfetch icon fallback (Symbols Nerd Font draws them ~1.4x too big).
 { runCommandLocal, monaspace }:
 
 runCommandLocal "monaspace-argon-nf" { } ''

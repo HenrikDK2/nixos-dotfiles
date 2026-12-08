@@ -1,6 +1,4 @@
-# The only overlay left: the pinned Stilra profiler (stilra-profile) still
-# looks up perf in linuxPackages. Delete this file once Stilra uses pkgs.perf
-# directly (nix/packages.nix in the Stilra repo).
+# stilra-profile looks up perf in linuxPackages. Delete once Stilra uses pkgs.perf.
 { host, lib, ... }:
 
 {

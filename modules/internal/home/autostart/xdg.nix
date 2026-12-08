@@ -1,11 +1,8 @@
-# Renders dotfiles.autostart (declared in modules/home/default.nix) as XDG
-# autostart entries for Plasma and COSMIC. Stilra starts the apps from its
-# own app blocks (stilra.nix).
+# dotfiles.autostart as XDG autostart entries (Plasma, COSMIC).
 { config, helpers, host, lib, pkgs, ... }:
 
 let
-  # The delay and Plasma's autostart-after=panel give the tray time to
-  # appear, so apps that minimise to it find it there.
+  # Delay and autostart-after=panel let the tray appear before apps minimise to it.
   desktopEntry = e: ''
     [Desktop Entry]
     Type=Application
@@ -19,9 +16,7 @@ let
     lib.nameValuePair "autostart/${key}.desktop" { text = desktopEntry e; })
     config.dotfiles.autostart;
 
-  # Laptops: skip the onlyOnAC apps when logging in on battery. Checked only
-  # at login; plugging in later doesn't start them. systemd-xdg-autostart-
-  # generator runs each entry as app-<key>@autostart.service.
+  # Laptops: skip onlyOnAC apps on battery (checked at login only).
   acOnly = lib.mapAttrs' (key: _:
     lib.nameValuePair "systemd/user/app-${key}@autostart.service.d/ac.conf" {
       text = ''

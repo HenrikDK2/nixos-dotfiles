@@ -5,12 +5,10 @@
   programs.fish = {
     enable = true;
 
-    # Translate the NixOS shell-init files to fish at build time, instead of
-    # starting bash (foreign-env) twice in every new shell.
+    # Translate init files at build time instead of running bash twice per shell.
     useBabelfish = true;
 
     shellAliases = {
-      # Works from any directory: the checkout is dotfiles.flakeDir.
       # --no-reexec: see modules/services/auto-update/default.nix.
       nix-switch = "sudo nixos-rebuild switch --impure --no-reexec --flake ${config.dotfiles.flakeDir}#nixos";
     };

@@ -3,52 +3,36 @@
 {
   networking.hostName = "nixos";
 
-  # One atomic `nft -f` at boot instead of ~50 iptables calls on the sysinit
-  # path. Nothing here adds iptables rules of its own.
+  # One atomic `nft -f` at boot instead of ~50 iptables calls.
   networking.nftables.enable = true;
 
-  # IPv4: the kernel already filters loosely. systemd's 50-default.conf sets
-  # rp_filter=2 on each interface, and the kernel uses the higher of "all" and
-  # the interface. The firewall's loose chain would repeat that with a route
-  # lookup on every received packet. IPv6 has no kernel rp_filter, and
-  # NetworkManager can turn IPv6 back on per connection despite
-  # system-tuning's disable_ipv6. On a single uplink with a default route the
-  # loose check accepts every source address anyway, so nothing is lost.
+  # Kernel rp_filter=2 (systemd default) already covers IPv4; on one uplink the
+  # loose check accepts everything anyway, so skip its per-packet route lookup.
   networking.firewall.checkReversePath = false;
 
-  # ModemManager only serves mobile-broadband modems, and it probes serial and
-  # USB devices as they appear. NetworkManager turns it on by default.
+  # Mobile broadband only; probes every serial/USB device.
   networking.modemmanager.enable = false;
 
-  # Desktops: no boot-time start. NetworkManager starts wpa_supplicant over
-  # D-Bus (the package's activation file points at this same unit) as soon as
-  # a Wi-Fi card or USB dongle needs it, so without Wi-Fi it never runs.
-  # Laptops keep the stock boot-time start.
+  # Desktops: NetworkManager D-Bus-activates it when Wi-Fi is present.
   systemd.services.wpa_supplicant.wantedBy =
     lib.mkIf (!host.isLaptop) (lib.mkForce [ ]);
 
-  # D-Bus activated on the first event anyway; no need to start it at boot.
+  # D-Bus activated on first event.
   systemd.services.NetworkManager-dispatcher.wantedBy = lib.mkForce [ ];
 
-  # Its only work here is an empty static resolvconf record, because
-  # networking.nameservers, search and domain are empty; it comes back by
-  # itself if any of those get set. (Hand-written networking.localCommands
-  # would need this line removed.)
+  # Only writes an empty resolvconf record. Remove if using networking.localCommands.
   systemd.services.network-local-commands.enable = lib.mkIf
     (with config.networking; nameservers == [ ] && search == [ ] && domain == null)
     (lib.mkForce false);
 
-  # Cloudflare first, then the DHCP servers. openresolv does this itself
-  # (NetworkManager writes through it), so no dispatcher script runs on every
-  # link or DHCP event the way insertNameservers' 02overridedns does.
+  # Cloudflare before DHCP DNS, via openresolv (no dispatcher script per event).
   networking.resolvconf.extraConfig = "name_servers='1.1.1.1 1.0.0.1'";
 
   networking.networkmanager = {
     enable = true;
     dns = "default";
 
-    # 0 = retry autoconnect without limit. The default gives up after 4 tries
-    # and waits 5 minutes (or a replug), which the old login script covered.
+    # Retry forever; the default gives up after 4 tries for 5 minutes.
     settings.main."autoconnect-retries-default" = 0;
 
 

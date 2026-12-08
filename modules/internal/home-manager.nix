@@ -1,6 +1,4 @@
-# Home Manager as a NixOS module. Every Home Manager module under modules/
-# (a path with a `home` folder in it, or a file named home.nix) is shared by
-# all users; each one switches itself on from host and user.
+# Home Manager; every HM module under modules/ is shared by all users.
 { helpers, inputs, ... }:
 
 {
@@ -12,8 +10,7 @@
     backupFileExtension = "backup";
     extraSpecialArgs = { inherit inputs helpers; };
 
-    # plasma-manager is loaded for every user so its options always exist; it
-    # does nothing unless programs.plasma.enable is set.
+    # Always loaded so its options exist; inert without programs.plasma.enable.
     sharedModules = [ inputs.plasma-manager.homeModules.plasma-manager ]
       ++ (helpers.importModules ../.).home;
   };

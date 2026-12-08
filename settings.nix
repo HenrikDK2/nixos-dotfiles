@@ -1,10 +1,8 @@
 {
-  # "stilra", "plasma", or "cosmic"
+  # "stilra", "plasma" or "cosmic"
   desktop = "stilra";
 
-  # Stilra starts at scale 1.15. Plasma derives scale from pixel count
-  # (2560x1440: 1.0, 5120x1440: 1.15). To set a fixed scale:
-  # display.scale = 1.25;
+  # display.scale = 1.25;  # default: Stilra 1.15, Plasma by resolution
 
   users.henrik = {
     initialPassword = "1234";

@@ -1,7 +1,4 @@
-# The `user` argument of Home Manager modules: this user's entry in
-# settings.nix.
-#
-#   lib.mkIf (user.has "gaming") { ... }
+# `user` argument for HM modules, e.g. lib.mkIf (user.has "gaming") { ... }
 { config, lib, ... }:
 
 {

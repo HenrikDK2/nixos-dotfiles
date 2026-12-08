@@ -1,8 +1,5 @@
-# unrar, binary only. unrar is unfree, so cache.nixos.org never has it and it
-# is compiled here after every stdenv change. nixpkgs compiles the same
-# sources twice, once more for libunrar.so, which nothing here loads (Ark and
-# the rest run the unrar binary). Building only the binary takes about half
-# the CPU time, and bin/unrar is byte-identical.
+# Binary only, skipping unused libunrar.so: unfree, so built locally, and this
+# halves the build time.
 { unrar }:
 
 unrar.overrideAttrs {

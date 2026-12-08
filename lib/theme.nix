@@ -1,9 +1,8 @@
-# Turns the terminal palette of modules/desktops/common/files/theme.nix into
-# each terminal's own colour settings.
+# Converts the terminal palette (modules/desktops/common/files/theme.nix) per terminal.
 { lib }:
 
 let
-  # "#ed1515" -> "237,21,21", the colour format of Konsole schemes.
+  # "#ed1515" -> "237,21,21" (Konsole format).
   hexToRgb = hex:
     lib.concatMapStringsSep ","
       (i: toString (lib.fromHexString (builtins.substring i 2 hex)))
@@ -14,8 +13,7 @@ in
 {
   inherit hexToRgb;
 
-  # programs.konsole.customColorSchemes.<name>: Background, Foreground and
-  # Color0..7, each with Faint and Intense variants.
+  # For programs.konsole.customColorSchemes.<name>.
   konsoleColors = terminal:
     let
       entry = name: c: {
@@ -29,8 +27,7 @@ in
     // lib.mergeAttrsList
       (lib.imap0 (i: name: entry "Color${toString i}" terminal.colors.${name}) ansiOrder);
 
-  # programs.alacritty.settings.colors: faint is Alacritty's dim, intense
-  # its bright.
+  # For programs.alacritty.settings.colors: faint = dim, intense = bright.
   alacrittyColors = terminal: {
     primary = {
       background = terminal.background.normal;

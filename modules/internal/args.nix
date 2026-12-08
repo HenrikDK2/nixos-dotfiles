@@ -1,10 +1,7 @@
-# Extra arguments for every module, NixOS and Home Manager alike:
-#
-#   host       facts about this machine: host.isStilra, host.isLaptop,
-#              host.gpu, host.scale (lib/default.nix, hostFacts)
-#   flakePkgs  packages that don't come from nixpkgs (packages/default.nix)
-#   theme      terminal colours and wallpapers (desktops/common/files/theme.nix)
-#
+# Arguments for every NixOS and Home Manager module:
+#   host       isStilra, isLaptop, gpu, scale, ... (lib/default.nix hostFacts)
+#   flakePkgs  non-nixpkgs packages (packages/default.nix)
+#   theme      colours and wallpapers (desktops/common/files/theme.nix)
 # Home Manager modules also get `user` (internal/home/user.nix).
 { config, helpers, inputs, pkgs, ... }:
 

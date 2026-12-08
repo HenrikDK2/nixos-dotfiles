@@ -1,9 +1,5 @@
-# Every dotfiles.* option. settings.nix sets the public ones as plain data
-# (flake.nix: `{ dotfiles = import ./settings.nix; }`), so a misspelt key or
-# bundle name is an evaluation error instead of being ignored.
-#
-# The internal options are detected or derived. They are not meant for
-# settings.nix, but can be pinned there if detection is ever wrong.
+# All dotfiles.* options; typos in settings.nix become eval errors.
+# Internal options are detected; set them in settings.nix only to override.
 { config, lib, helpers, ... }:
 
 let
@@ -138,11 +134,8 @@ in
 
     flakeDir = mkOption {
       type = types.str;
-      # The first that is a checkout of this flake (same flake.nix): the
-      # directory the rebuild runs from; the running system's flakeDir
-      # (/etc/dotfiles/flake-dir), so a rebuild from anywhere keeps it; ~/nixos
-      # (the README clone path) of the sudo user, then of each user. Another
-      # flake's directory never matches.
+      # First checkout found: $PWD, the running system's flakeDir, ~/nixos of
+      # the sudo user, then of each user.
       default =
         let
           previous = "/etc/dotfiles/flake-dir";

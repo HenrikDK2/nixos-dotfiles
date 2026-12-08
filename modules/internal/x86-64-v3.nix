@@ -1,7 +1,4 @@
-# What nixos-x86-64-v3-repo's own NixOS module sets up, minus its overlay:
-# the binary cache for its packages, and the Home Manager module for Look
-# (desktops/plasma/home/lookapp.nix). The packages themselves come from
-# flakePkgs (packages/default.nix).
+# nixos-x86-64-v3-repo's module minus its overlay: binary cache and Look's HM module.
 { inputs, ... }:
 
 {
