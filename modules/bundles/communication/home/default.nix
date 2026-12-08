@@ -1,4 +1,4 @@
-{ config, flakePkgs, host, user, lib, ... }:
+{ flakePkgs, user, lib, ... }:
 
 {
   imports = [ ./thunderbird.nix ];
@@ -8,8 +8,10 @@
 
     dotfiles.autostart.discord = {
       name = "Discord";
-      exec = "${flakePkgs.discord}/bin/discord"
-        + lib.optionalString (!host.isStilra) " --start-minimized";
+      exec = "${flakePkgs.discord}/bin/discord";
+      minimizedFlag = "--start-minimized";
+      workspace = 2;
+      tileSlot = 2;
     };
   };
 }

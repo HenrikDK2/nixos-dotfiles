@@ -1,27 +1,4 @@
-{ config, flakePkgs, inputs, host, lib, pkgs, ... }:
-
-let
-  tileSlots = {
-    thunderbird = 1;
-    discord = 2;
-    steam = 3;
-  };
-  placement = slot: {
-    workspace = 2;
-    tile-slot = slot;
-    silent = true;
-  };
-  # Stilra launches configured apps itself.
-  autostart = lib.mapAttrs' (name: app: lib.nameValuePair "app ${name}" ({
-    start._words = [ "${pkgs.bash}/bin/bash" "-c" (
-      lib.optionalString (host.isLaptop && app.onlyOnAC)
-        "${pkgs.systemd}/bin/systemd-ac-power || exit 0; "
-      + "exec ${app.exec}"
-    ) ];
-  } // (if tileSlots ? ${name} then placement tileSlots.${name} else {
-    delay = "${toString app.delay}s";
-  }))) config.dotfiles.autostart;
-in
+{ flakePkgs, inputs, host, lib, pkgs, ... }:
 
 {
   imports = [ inputs.stilra.homeManagerModules.stilra ];
@@ -97,11 +74,8 @@ in
     programs.stilra = {
       enable = true;
       # All Stilra components are enabled by default by the upstream modules.
-      settings = autostart
-        // lib.optionalAttrs (config.dotfiles.autostart ? steam) {
-          "app Steam" = placement tileSlots.steam;
-        }
-        // {
+      # The autostart apps are added by modules/internal/home/autostart/stilra.nix.
+      settings = {
         output.scale =
           if host.scale == null then 1.15 else host.scale;
         terminal = "alacritty";

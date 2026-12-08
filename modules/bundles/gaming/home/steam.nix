@@ -53,15 +53,19 @@ in
   config = lib.mkIf (user.has "gaming") {
     home.packages = [ pkgs.steam ];
 
-    # stdout/stderr to /dev/null: Steam prints constantly and keeps its own
-    # logs in ~/.local/share/Steam/logs, so the journal copy is just writes.
-    # Other desktops skip Steam on laptops logging in on battery.
     dotfiles.autostart.steam = {
       name = "Steam";
-      exec = "${pkgs.steam}/bin/steam"
-        + lib.optionalString (!host.isStilra) " -silent"
-        + " >/dev/null 2>&1";
+      exec = "${pkgs.steam}/bin/steam";
+      minimizedFlag = "-silent";
+      # Steam prints constantly and keeps its own logs in
+      # ~/.local/share/Steam/logs, so the journal copy is just writes.
+      discardOutput = true;
+      # Stilra starts Steam on battery too; other desktops skip it then.
       onlyOnAC = !host.isStilra;
+      workspace = 2;
+      tileSlot = 3;
+      # Its main window's X11 class.
+      windowIds = [ "Steam" ];
     };
 
     # Expose CachyOS Proton to Steam.

@@ -60,6 +60,8 @@
     dotfiles.autostart.thunderbird = {
       name = "Thunderbird";
       exec = "${config.programs.thunderbird.finalPackage}/bin/thunderbird";
+      workspace = 2;
+      tileSlot = 1;
     };
   };
 }

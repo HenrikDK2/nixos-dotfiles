@@ -91,6 +91,12 @@ let
     scale = cfg.display.scale;
   };
 
+  # The command line of a dotfiles.autostart entry on this desktop.
+  autostartCommand = host: app:
+    app.exec
+    + lib.optionalString (app.minimizedFlag != null && !host.isStilra) " ${app.minimizedFlag}"
+    + lib.optionalString app.discardOutput " >/dev/null 2>&1";
+
   # USB IDs of the keyboards and mice set up by name.
   peripherals = import ./peripherals.nix;
 
@@ -108,5 +114,5 @@ let
         candidates;
 in
 {
-  inherit importModules hasBattery isLaptop gpu hostFacts peripherals findCheckout;
+  inherit importModules hasBattery isLaptop gpu hostFacts autostartCommand peripherals findCheckout;
 }
