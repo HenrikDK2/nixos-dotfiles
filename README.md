@@ -158,7 +158,7 @@ python3 tests/diff.py /tmp/before.json /tmp/after.json
 
 No output means nothing changed. A changed `/toplevel`, `/etc/profiles/per-user/*` or `/home/*/files` on its own comes from package order and is fine when the sorted package lists match. The GPU and form factor are pinned (AMD desktop), so the result is the same on any machine.
 
-`tests/matrix.nix` evaluates the configuration under other settings (Plasma, COSMIC, Stilra, a user without bundles, a second user, laptop with NVIDIA, older NVIDIA, Intel, no GPU, a misspelt bundle, flake location) and lists, per case, the checks that failed:
+`tests/matrix.nix` evaluates the configuration under other settings (Plasma, COSMIC, Stilra, a user without bundles, a second user, laptop with NVIDIA, Plasma laptop, older NVIDIA, Intel, no GPU, a misspelt bundle, flake location) and lists, per case, the checks that failed:
 
 ```bash
 nix eval --impure --json --expr 'import ./tests/matrix.nix { }'

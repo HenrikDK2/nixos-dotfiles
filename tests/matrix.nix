@@ -125,7 +125,7 @@ let
         stilra = cfg.programs.stilra.enable && (hm cfg "tester").programs.stilra.enable;
         components = lib.all (enabled: enabled)
           (attrValues cfg.programs.stilra.components ++ attrValues (hm cfg "tester").programs.stilra.components);
-        home-config = (hm cfg "tester").xdg.configFile ? "stilra/config";
+        home-config = (hm cfg "tester").xdg.configFile ? "stilra/config.managed";
         greeter = cfg.services.stilra.greeter.enable && cfg.services.greetd.enable
           && !cfg.services.displayManager.sddm.enable;
         default-session = cfg.services.displayManager.defaultSession == "stilra";
@@ -195,8 +195,16 @@ let
         open-module = cfg.hardware.nvidia.open == true;
         no-amd = !elem "amdgpu.msi=1" cfg.boot.kernelParams;
         lact = cfg.services.lact.enable;
-        ac-only-autostart = hasFile (hasInfix "ac.conf") cfg "tester";
         gameboost-pmqos = gbEnv cfg "GAMEBOOST_PMQOS" == (if cfg.latency.gamePmQos.enable then "1" else "0");
+      };
+    };
+
+    # Stilra starts every app on battery, so the AC-only drop-ins are checked
+    # on Plasma.
+    laptop-plasma = {
+      modules = [ (machine [ "intel" ] "laptop") { dotfiles.desktop = mkForce "plasma"; } ];
+      checks = cfg: {
+        ac-only-autostart = hasFile (hasInfix "ac.conf") cfg "tester";
       };
     };
 
