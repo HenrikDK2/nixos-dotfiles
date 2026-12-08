@@ -115,4 +115,7 @@ let
 in
 {
   inherit importModules hasBattery isLaptop gpu hostFacts autostartCommand peripherals findCheckout;
+
+  # Terminal colours from the shared theme (lib/theme.nix).
+  theme = import ./theme.nix { inherit lib; };
 }
