@@ -1,10 +1,10 @@
 # Order-independent system fingerprint, to check a restructure changes nothing real
 # (toplevel drvPath changes when list options merge in a different order).
 #
-#   nix eval --impure --json --expr 'import ./tests/fingerprint.nix { }' > fp.json
+#   nix eval --impure --json --expr 'import ./internal/tests/fingerprint.nix { }' > fp.json
 #
 # Run from the repo root after `git add` of new files. Hardware is pinned.
-{ flake ? builtins.getFlake (toString ./..)
+{ flake ? builtins.getFlake (toString ../..)
 , modules ? [ ]
 }:
 

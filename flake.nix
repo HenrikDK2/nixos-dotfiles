@@ -28,20 +28,21 @@
   outputs = inputs@{ nixpkgs, ... }:
     let
       lib = nixpkgs.lib;
-      helpers = import ./lib { inherit lib; };
+      helpers = import ./internal/lib { inherit lib; };
     in
     {
-      # Imports every module under modules/; each enables itself from dotfiles.*.
+      # Imports every module under modules/ and internal/modules/; each enables
+      # itself from dotfiles.*.
       nixosConfigurations.nixos = lib.nixosSystem {
         specialArgs = { inherit inputs helpers; };
         modules = [
           /etc/nixos/hardware-configuration.nix
           { dotfiles = import ./settings.nix; }
-        ] ++ (helpers.importModules ./modules).system;
+        ] ++ helpers.modules.system;
       };
 
       # VM tests: nix build .#checks.x86_64-linux.gameboost -L
       checks.x86_64-linux.gameboost =
-        import ./tests/gameboost-vm.nix { pkgs = nixpkgs.legacyPackages.x86_64-linux; };
+        import ./internal/tests/gameboost-vm.nix { pkgs = nixpkgs.legacyPackages.x86_64-linux; };
     };
 }

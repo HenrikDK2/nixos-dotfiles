@@ -5,7 +5,7 @@ lib.mkIf host.isPlasma {
     # Base families only; the full set adds ~670 MB nothing uses, all re-indexed
     # by fc-cache on every home-manager-path build.
     pkgs.monaspace.static
-    # Nerd Font glyphs for fastfetch's icons (packages/monaspace-argon-nf.nix).
+    # Nerd Font glyphs for fastfetch's icons (internal/packages/monaspace-argon-nf.nix).
     flakePkgs.monaspace-argon-nf
   ];
 

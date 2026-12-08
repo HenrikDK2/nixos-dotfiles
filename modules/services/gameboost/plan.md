@@ -200,7 +200,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
 #### P0.3 Detection patterns as Nix options; exec gameboostd directly
 *Merges: detect-nix-options, profiles-nix-pattern-options.*
 
-- **Goal:** a bad pattern fails the build instead of putting the service into a Restart loop at boot. Pattern edits no longer recompile the C. This closes resource-plan.md:41/:674.
+- **Goal:** a bad pattern fails the build instead of putting the service into a Restart loop at boot. Pattern edits no longer recompile the C. This closes modules/performance/resource-plan.md:41/:674.
 - **Design:**
   - New file `modules/services/gameboost/patterns.nix`: plain lists `games` and `excludes`, copied from main.sh:19-32 and :34-81. This is built-in module data, **not** a `dotfiles.*` option and not a `settings.nix` key, so detection needs no configuration.
   - Slash tolerance in Nix: a bracket-aware `foldl'` over `lib.stringToCharacters`.
@@ -427,7 +427,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
   5. `=` parsing: `f=${line%=*} v=${line##*=}` (values never contain `=`). This is superseded by the TAB format in P1.8.
   6. **Startup recovery** replaces the bare `unlink(flag)` (gameboostd.c:1097): unlink the flag, `stat()` state/cups/frozen/desktop, run the startup scan. If no game is found and any record is non-empty, spawn exit.sh in EXITING. If a game is found, start.sh re-seeds from the existing STATE, as today (start.sh:21-27).
   7. **Crash-path priority:** `gameboostd -R PROG ARGS…` applies spawn's reset (SCHED_OTHER, nice 0, ioprio BE/4; shared code with `spawn()`) and `execv`s. Set `ExecStopPost = "-${gameboostd} -R ${scriptDir}/exit.sh"`, and move the flag test into exit.sh: `[ -e "$FLAG" ] || [ -s "$STATE" ] || [ -e "$CUPS_STOPPED" ] || [ -e "$FROZEN" ] || [ -e "$DESKTOP" ] || exit 0`.
-  8. Unit weights: drop `CPUWeight = 1` and `IOWeight = 1`. Keep Nice=19, CPUSchedulingPolicy=idle and IOSchedulingClass=idle for the daemon, and update the comment at default.nix:176-185. IOWeight has no effect on NVMe with the `none` scheduler, and the daemon's runtime is negligible, so the group weight costs nothing measurable. start.sh's boost and the blocking hold start are no longer throttled to about 1% of system.slice during a `nix build` (resource-plan.md:678). `Delegate=`/`CLONE_INTO_CGROUP` is not needed.
+  8. Unit weights: drop `CPUWeight = 1` and `IOWeight = 1`. Keep Nice=19, CPUSchedulingPolicy=idle and IOSchedulingClass=idle for the daemon, and update the comment at default.nix:176-185. IOWeight has no effect on NVMe with the `none` scheduler, and the daemon's runtime is negligible, so the group weight costs nothing measurable. start.sh's boost and the blocking hold start are no longer throttled to about 1% of system.slice during a `nix build` (modules/performance/resource-plan.md:678). `Delegate=`/`CLONE_INTO_CGROUP` is not needed.
 - **Cost:** none.
 - **Risks:** preserved records can be read by a **newer** exit.sh after a switch to a new store path. Keep parsing the old `path=value` lines (P1.8 detects the format).
 - **Verify:** VM:
@@ -522,7 +522,7 @@ These items have no behavioural change at runtime except the pattern fixes. They
     6. If a non-member's cgroup matches the deprioritise globs (`…/app.slice/app-*[tT]hunderbird*`, `app-*[qQ][bB]ittorrent*`), queue `demote`.
   - Storm in game mode: IGNORE and log. At storm end, re-listen and queue one `tree` verb (one bash walk) to catch up.
   - Once this lands, remove the `+10/+60 tree` deadlines from P2.1.
-  - The daemon stays SCHED_IDLE. A separate, default-off switch `dotfiles.gameboost.daemonNormalPriorityInGame` raises it to SCHED_OTHER nice 19 for the duration of game mode (`sched_setscheduler`/`setpriority` at enter and leave), measured A-B-B-A as latency.md requires.
+  - The daemon stays SCHED_IDLE. A separate, default-off switch `dotfiles.gameboost.daemonNormalPriorityInGame` raises it to SCHED_OTHER nice 19 for the duration of game mode (`sched_setscheduler`/`setpriority` at enter and leave), measured A-B-B-A as modules/performance/latency.md requires.
 - **Cost:** one wakeup per 1 s exec batch, only while execs happen: about 0.02-0.1 wakeups/s during play, about 10-30 µs of `/proc` reads per pid. Today's two bash `tree_pids` walks cost more than 100 ms of CPU each at about 500 processes.
 - **Risks:**
   - Boosting the wrong process. Mitigated by ancestry-only membership, the skip list and the exact Wine rule.
@@ -883,12 +883,12 @@ Suggested PR order:
 - **Release the C-state hold on a thermal trip.** Inactive on the target: an AMD desktop with only k10temp has no passive CPU trip zone. gamePmQos is opt-in, and the idea adds about 120 generic lines.
 - **One pidfd per tree root, and entering with the pid that hit.** Mostly existing behaviour already: `on_game_exit` rescans and switches, so game mode lasts while any match exists. The rest adds complexity for a race that rarely matters.
 - **Detect a second game during play with batched exec listening.** It undercuts itself: it filters out descendants of tracked roots, yet the common "game after a resident launcher" case is a descendant. P2.2's follow-tree covers the boosting need.
-- **Opt-in dormant-game check that drops boosts after idling.** Opt-in and off by default, against the "automatic, nothing per game" stance (latency.md:3), with fragile idle heuristics.
+- **Opt-in dormant-game check that drops boosts after idling.** Opt-in and off by default, against the "automatic, nothing per game" stance (modules/performance/latency.md:3), with fragile idle heuristics.
 - **Template units for per-game PM QoS latency and power-profile hold.** PPD's HoldProfile accepts only `performance` and `power-saver`, so a hold template is meaningless. Per-game latency values have no measurement.
 - **Per-game CPU placement (X3D CCD choice, AllowedCPUs on the game scope).** `systemctl --user set-property AllowedCPUs=` needs cpuset delegated to user@, and systemd's default delegation does not include it. Refuted as written.
 - **Per-game memory policy knobs and opt-in THP collapse via process_madvise.** Per-game knobs are out of scope (fully automatic). Numeric fractions have no measurement behind them, and THP is already `always` with a tuned khugepaged.
 - **Exclusive physical core for the render thread via PR_SCHED_CORE.** Very likely a net loss: any cookie enables the core-scheduling static key system-wide and forces SMT siblings idle.
-- **Steer GPU and xHCI IRQs off the render thread's core during play.** The knobs exist, but the render thread migrates, the benefit is microseconds at most, and irqbalance and isolation were already rejected (latency.md:78).
+- **Steer GPU and xHCI IRQs off the render thread's core during play.** The knobs exist, but the render thread migrates, the benefit is microseconds at most, and irqbalance and isolation were already rejected (modules/performance/latency.md:78).
 - **Event-driven reclaim of background cgroups via a PSI trigger (the background-slice variant).** The design targeted the wrong cgroups and actions. The accepted, narrower P2.3 targets non-game app.slice children with backoff.
 - **Detect suspend/resume with a cancel-on-set timerfd.** Real mechanism, but an indirect proxy (it fires on any clock set). The sleep-target unit plus SIGUSR1 (P2.5) is explicit and costs nothing.
 - **Coordinate with lactd, or an optional LACT game profile.** LACT's config is GUI-managed and outside the repo, so there is no evidence of a conflict. GameBoost's override applies only during games; automatic LACT detection is an open question.

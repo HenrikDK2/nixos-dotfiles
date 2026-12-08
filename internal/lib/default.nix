@@ -65,7 +65,7 @@ let
   isLaptop = !lib.inPureEvalMode && hasBattery "";
   gpu = if lib.inPureEvalMode then [ ] else detectGpu "";
 
-  # The `host` module argument (modules/internal/args.nix).
+  # The `host` module argument (internal/modules/args.nix).
   hostFacts = cfg: {
     inherit (cfg) desktop;
     isStilra = cfg.desktop == "stilra";
@@ -97,6 +97,18 @@ let
         candidates;
 in
 {
+  # Every module of this repo: modules/ (what the system does) and
+  # internal/modules/ (the plumbing).
+  modules =
+    let
+      public = importModules ../../modules;
+      internal = importModules ../modules;
+    in
+    {
+      system = public.system ++ internal.system;
+      home = public.home ++ internal.home;
+    };
+
   inherit importModules hasBattery isLaptop gpu hostFacts autostartCommand peripherals findCheckout;
 
   theme = import ./theme.nix { inherit lib; };

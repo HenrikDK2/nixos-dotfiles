@@ -12,7 +12,7 @@ in
   monaspace-argon-nf = pkgs.callPackage ./monaspace-argon-nf.nix { };
   unrar = pkgs.callPackage ./unrar.nix { };
 
-  # x86-64-v3 (AVX2: Haswell / Zen 1+) builds, cached (modules/internal/x86-64-v3.nix).
+  # x86-64-v3 (AVX2: Haswell / Zen 1+) builds, cached (internal/modules/x86-64-v3.nix).
   inherit (v3)
     linux-cachyos-latest-lto-x86_64-v3  # kernel package set
     mesa-x86_64-v3

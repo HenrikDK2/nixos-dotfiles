@@ -1,10 +1,10 @@
 # Evaluates the config under other desktops, users, GPUs and form factors and checks the result.
 #
-#   nix eval --impure --json --expr 'import ./tests/matrix.nix { }'
+#   nix eval --impure --json --expr 'import ./internal/tests/matrix.nix { }'
 #
 # Prints failed checks per case and whether the system evaluates. Run from the repo root
 # after `git add` of new files; `cases = [ "cosmic" ]` runs only some.
-{ flake ? builtins.getFlake (toString ./..)
+{ flake ? builtins.getFlake (toString ../..)
 , cases ? null
 }:
 
@@ -248,9 +248,9 @@ let
 
   # flakeDir only accepts a checkout of this flake (lib findCheckout).
   helpers = import ../lib { inherit lib; };
-  repo = toString ./..;
+  repo = toString ../..;
   find = candidates: helpers.findCheckout {
-    flakeNix = ./../flake.nix;
+    flakeNix = ../../flake.nix;
     inherit candidates;
     fallback = "fallback";
   };

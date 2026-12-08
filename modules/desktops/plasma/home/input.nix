@@ -12,7 +12,7 @@ let
     enable = true;
   };
 
-  # Shared with the udev and USB power rules (lib/peripherals.nix).
+  # Shared with the udev and USB power rules (internal/lib/peripherals.nix).
   inherit (helpers.peripherals) logitechProX2;
 in
 lib.mkIf host.isPlasma {

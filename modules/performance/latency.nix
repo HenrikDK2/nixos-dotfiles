@@ -1,6 +1,6 @@
 { config, lib, pkgs, helpers, ... }:
 
-# Input-latency switches, one per change so each can be measured alone (docs/latency.md).
+# Input-latency switches, one per change so each can be measured alone (latency.md).
 
 let
   cfg = config.latency;

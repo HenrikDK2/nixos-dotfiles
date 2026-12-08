@@ -1,4 +1,4 @@
-# Per-user Stilra config; autostart apps come from internal/home/autostart/stilra.nix.
+# Per-user Stilra config; autostart apps come from internal/modules/home/autostart/stilra.nix.
 { inputs, host, lib, ... }:
 
 {

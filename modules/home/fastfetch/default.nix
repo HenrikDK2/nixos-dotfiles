@@ -2,5 +2,5 @@
 
 {
   home.packages = [ pkgs.fastfetch pkgs.font-awesome ];
-  xdg.configFile."fastfetch".source = .config/fastfetch;
+  xdg.configFile."fastfetch".source = ./files/fastfetch;
 }

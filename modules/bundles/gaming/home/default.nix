@@ -4,7 +4,7 @@
   imports = [
     ./steam.nix
     ./faugus.nix
-    ./ffxi_backup
+    ./ffxi-backup
   ];
 
   config = lib.mkIf (user.has "gaming") {

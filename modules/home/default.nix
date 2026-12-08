@@ -21,7 +21,7 @@ in
       defaultText = lib.literalMD "this user's `bundles` from settings.nix";
       description = ''
         This user's feature bundles. Feature modules check it with
-        `user.has "<bundle>"` (modules/internal/home/user.nix).
+        `user.has "<bundle>"` (internal/modules/home/user.nix).
       '';
     };
 
@@ -43,7 +43,7 @@ in
         Apps started at login, by key. The key names the XDG autostart entry
         (autostart/<key>.desktop, systemd unit app-<key>@autostart.service)
         and, when Stilra is selected, the Stilra app block. Turned into
-        desktop entries or Stilra settings by modules/internal/home/autostart.
+        desktop entries or Stilra settings by internal/modules/home/autostart.
       '';
       default = { };
       type = types.attrsOf (types.submodule {

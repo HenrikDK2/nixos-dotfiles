@@ -10,7 +10,7 @@
   home.packages = with pkgs; [
     wl-clipboard
     p7zip
-    # Binary only: half the compile time (packages/unrar.nix).
+    # Binary only: half the compile time (internal/packages/unrar.nix).
     flakePkgs.unrar
   ];
 }

@@ -1,4 +1,4 @@
-# Home Manager; every HM module under modules/ is shared by all users.
+# Home Manager; every HM module of the repo is shared by all users.
 { helpers, inputs, ... }:
 
 {
@@ -12,6 +12,6 @@
 
     # Always loaded so its options exist; inert without programs.plasma.enable.
     sharedModules = [ inputs.plasma-manager.homeModules.plasma-manager ]
-      ++ (helpers.importModules ../.).home;
+      ++ helpers.modules.home;
   };
 }
