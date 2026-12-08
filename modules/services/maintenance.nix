@@ -1,16 +1,8 @@
 { config, lib, pkgs, ... }:
 
-# Unattended background maintenance: nix-gc, nix-optimise, fstrim and
-# fwupd-refresh. It all runs in an idle-priority slice and waits while a
-# game is active (GameBoost's running.flag), catching up afterwards.
-#
-# A run that systemd skips still counts as run for the timer (Persistent=
-# only catches up runs missed while the machine was off), so skipping a
-# weekly timer would push the job back a whole week. Instead each timer
-# fires daily and starts NAME-scheduled.service, which starts the job once
-# its last successful run is old enough: a job that lands during play
-# retries the next day. Manual starts (`systemctl start nix-gc`) go straight
-# to the job and only wait for a running game.
+# Background maintenance (nix-gc, nix-optimise, fstrim, fwupd-refresh), paused during games.
+# Timers fire daily and run the job once its last success is old enough; a skipped
+# weekly timer would otherwise count as run and wait a whole week.
 
 let
   stampDir = "/var/lib/gameboost-maint";
@@ -45,17 +37,14 @@ let
     '';
   };
 
-  # A little under a week, so the timers' random delays never push a run
-  # back by a whole extra day.
+  # Under a week, so timer random delays never push a run back a day.
   week = 6 * 86400 + 12 * 3600;
 
-  # "+": run as root even for units with User= or a read-only filesystem.
+  # "+": run as root even in units with User= or a read-only filesystem.
   gameCheck = "+${lib.getExe gate} game";
   stampDone = name: "+${lib.getExe gate} done ${name}";
 
-  # The job waits for a running game and stamps each successful run (in a
-  # oneshot, ExecStartPost runs only after ExecStart succeeded). NAME.timer
-  # starts NAME-scheduled.service instead, which starts the job when due.
+  # The job skips during games and stamps each success; its timer starts it only when due.
   gated = name: minAge: {
     services.${name}.serviceConfig = {
       ExecCondition = gameCheck;
@@ -73,25 +62,19 @@ let
   };
 in
 {
-  # Garbage collection, weekly in effect: checked daily, and run once the
-  # last run is a week old and no game is active (see above).
+  # Weekly in effect: checked daily (see gated).
   nix.gc = {
     automatic = true;
     dates = "daily";
     options = "--delete-older-than 14d";
   };
 
-  # Deduplicate the store in a background run right after each weekly GC
-  # (nix-gc starts it, below), not during every build and download
-  # (auto-optimise-store). No timer of its own: the nix-optimise unit exists
-  # whenever Nix is enabled.
+  # No timer: nix-gc starts nix-optimise after each run (below).
   nix.optimise.automatic = false;
 
-  # Daily checks, like nix.gc.dates above and the fwupd-refresh timer below.
   services.fstrim.interval = "daily";
 
   services.fwupd.daemonSettings = lib.mkIf fwupd.enable {
-    # Exit 2 min after the last request instead of 5.
     IdleTimeout = 120;
     # ModemManager is off.
     DisabledPlugins = [ "modem_manager" ];
@@ -99,17 +82,13 @@ in
 
   systemd = lib.mkMerge [
     {
-      # Unattended Nix work (auto-upgrade, GC, store optimise) runs in an
-      # idle-priority slice so it only uses CPU that the desktop is not using.
+      # Shared by auto-upgrade, GC and store optimise.
       slices.background = {
         description = "Idle-priority background maintenance";
         sliceConfig = {
           CPUWeight = "idle";
-          # Reclaim within the slice first instead of evicting the desktop's
-          # and Steam's page cache. Throttles, never kills. Counts anonymous
-          # memory too, so it is an absolute size that an evaluation
-          # (1.5-3 GB) still fits in on any machine; a percentage would
-          # throttle it on 8 GB.
+          # Reclaim here before evicting the desktop's cache; throttles, never kills.
+          # Absolute so an evaluation (1.5-3 GB) fits; a percentage would throttle on 8 GB.
           MemoryHigh = "4G";
         };
       };
@@ -119,9 +98,7 @@ in
       services.nix-gc.serviceConfig = {
         Slice = "background.slice";
         IOSchedulingClass = "idle";
-        # Store deduplication right after each GC that actually ran (never
-        # after a skipped one), so it never hashes paths the GC is about to
-        # delete.
+        # Only after a GC that ran, so it never hashes paths about to be deleted.
         ExecStartPost = [ "${systemctl} start --no-block nix-optimise.service" ];
       };
 
@@ -133,11 +110,8 @@ in
     (gated "nix-gc" week)
     (lib.mkIf config.services.fstrim.enable (gated "fstrim" week))
 
-    # fwupd's refresh timer fires hourly, and each run starts the fwupd daemon
-    # (loads its plugins, probes every device) although the metadata is only
-    # downloaded once it is a day old. The timer only checks daily; the run
-    # itself is weekly and waits for a running game (gated, above). --force
-    # skips only the daemon's own age check.
+    # Upstream's hourly timer starts the daemon (probing every device) each time.
+    # Weekly via gated instead; --force skips only fwupd's own age check.
     (lib.mkIf fwupd.enable (lib.mkMerge [
       {
         timers.fwupd-refresh.timerConfig.OnCalendar = [ "" "daily" ];

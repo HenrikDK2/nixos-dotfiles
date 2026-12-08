@@ -1,16 +1,7 @@
 { ... }:
 
-# Static sysctls, applied by systemd-sysctl early in boot (and to network
-# interfaces as they appear) instead of by a script after NetworkManager.
-# NixOS sets its own values for some of these keys with mkDefault, so plain
-# definitions win; rmem_max/wmem_max take the highest value any module sets.
-#
-# Left at the kernel/NixOS values on purpose:
-# - kernel.watchdog, kernel.nmi_watchdog: already off on the kernel command line.
-# - fs.inotify.max_user_watches: NixOS already sets 524288.
-# - fs.file-max: systemd raises it further at boot; a value here would lower it.
-# - kernel.timer_migration: only affects hrtimers since kernel 6.9.
-# - KSM: off by default (hardware.ksm is not enabled).
+# Static sysctls (memory, scheduler, network, hardening).
+# Not set here: fs.file-max (systemd raises it higher at boot; a value here would lower it).
 {
   boot.kernel.sysctl = {
     # ---------- Memory ----------
@@ -24,7 +15,7 @@
     "vm.dirty_writeback_centisecs" = 1500;
     "vm.vfs_cache_pressure" = 50;         # keep dentries and inodes cached longer
     "vm.stat_interval" = 5;               # less CPU on memory bookkeeping
-    # With zram: no reclaim bursts after fragmentation events.
+    # zram: no reclaim bursts after fragmentation.
     "vm.watermark_boost_factor" = 0;
 
     # ---------- CPU and scheduler ----------
@@ -58,12 +49,10 @@
     "net.ipv4.tcp_timestamps" = 0;        # less to fingerprint
     "net.ipv4.tcp_rfc1337" = 1;           # no TIME_WAIT assassination
     "net.ipv4.tcp_dsack" = 0;
-    # Drop spoofed source addresses. Strict on paper, but systemd's
-    # 50-default.conf sets 2 (loose) on each interface and the kernel uses the
-    # higher value, so the effective mode is loose.
+    # Effectively loose: systemd sets 2 per interface and the kernel uses the max.
     "net.ipv4.conf.all.rp_filter" = 1;
     "net.ipv4.conf.default.rp_filter" = 1;
-    # No ICMP redirects or source routing: nothing may reroute traffic.
+    # No ICMP redirects or source routing.
     "net.ipv4.conf.all.send_redirects" = 0;
     "net.ipv4.conf.all.accept_redirects" = 0;
     "net.ipv4.conf.default.accept_redirects" = 0;
@@ -81,17 +70,12 @@
     "net.ipv6.icmp.echo_ignore_all" = 1;
     "net.ipv4.icmp_echo_ignore_broadcasts" = 1;
     "net.ipv4.icmp_ignore_bogus_error_responses" = 1;
-    # IPv6 is unused. NetworkManager turns it back on per device for any
-    # connection whose ipv6.method isn't "disabled" (the default is "auto"),
-    # and handles router advertisements itself, so accept_ra above doesn't
-    # stop that either. networking.enableIPv6 = false only sets these same
-    # two sysctls; to keep IPv6 off, set ipv6.method=disabled on the
-    # connection (nmcli connection modify <name> ipv6.method disabled).
+    # NetworkManager re-enables IPv6 per device unless the connection has
+    # ipv6.method=disabled (nmcli connection modify <name> ipv6.method disabled).
     "net.ipv6.conf.all.disable_ipv6" = 1;
     "net.ipv6.conf.default.disable_ipv6" = 1;
 
-    # Turning off SACK and window scaling would cut fingerprinting further,
-    # but slows downloads (Arma Reforger Workshop, possibly others).
+    # Off would cut fingerprinting but slows downloads (Arma Reforger Workshop).
     # "net.ipv4.tcp_sack" = 0;
     # "net.ipv4.tcp_window_scaling" = 0;
   };

@@ -1,12 +1,9 @@
-# Evaluates the configuration under other settings than this machine's and
-# checks what each one switches on or off: the other desktop, a user with no
-# bundles, a second user, other GPUs and a laptop, and a misspelt bundle.
+# Evaluates the config under other desktops, users, GPUs and form factors and checks the result.
 #
 #   nix eval --impure --json --expr 'import ./tests/matrix.nix { }'
 #
-# Prints, per case, the checks that failed (an empty list when all pass) and
-# whether the whole system still evaluates. Run from the repository root,
-# after `git add` of new files. `cases = [ "cosmic" ]` runs only some.
+# Prints failed checks per case and whether the system evaluates. Run from the repo root
+# after `git add` of new files; `cases = [ "cosmic" ]` runs only some.
 { flake ? builtins.getFlake (toString ./..)
 , cases ? null
 }:
@@ -16,8 +13,7 @@ let
   lib = base.pkgs.lib;
   inherit (lib) mkForce elem any hasInfix attrNames attrValues;
 
-  # Neither this machine nor settings.nix decides anything: every case states
-  # its hardware and starts from one test user with every bundle.
+  # Each case states its hardware and starts from one test user with every bundle.
   tester = {
     initialPassword = "test";
     groups = [ "wheel" ];
@@ -46,7 +42,6 @@ let
   gbEnv = cfg: name: cfg.systemd.services.gameboost.environment.${name} or "";
   gbExec = cfg: toString cfg.systemd.services.gameboost.serviceConfig.ExecStart;
 
-  # Each case: the settings it applies and named checks on the result.
   all = {
     plasma = {
       modules = [ desktopAmd { dotfiles.desktop = mkForce "plasma"; } ];
@@ -72,8 +67,6 @@ let
         gameboost-patterns-checked = any (d: (d.name or "") == "gameboost-patterns-check") cfg.system.checks;
         gameboost-hold-part-of = elem "gameboost.service" cfg.systemd.services.gameboost-hold.partOf;
         gameboost-no-conflicts = !any (hasInfix "GameBoost:") cfg.warnings;
-        # exit.sh's deadline and kill escalation fit in the stop timeout; its
-        # records survive a restart; the crash path resets its priority.
         gameboost-stop = let sc = cfg.systemd.services.gameboost.serviceConfig; in
           sc.TimeoutStopSec == "15s" && sc.RuntimeDirectoryPreserve == "yes"
           && hasInfix "gameboostd -R " sc.ExecStopPost && !(sc ? CPUWeight) && !(sc ? IOWeight);
@@ -81,15 +74,13 @@ let
         gameboost-ac = hasInfix "SIGUSR2" cfg.systemd.services.gameboost-ac.serviceConfig.ExecStart
           && hasInfix "gameboost-ac.service" cfg.services.udev.extraRules;
         gameboost-hold-released = cfg.systemd.services.gameboost-hold.serviceConfig.SuccessExitStatus == "3";
-        # Game mode's targets; printing follows the idle one, which only
-        # gameboost.service starts (a switch must not pull it in mid-game).
+        # Only gameboost.service starts the idle target; a switch must not pull it in mid-game.
         gameboost-targets = elem "gameboost-idle.target" cfg.systemd.targets.gameboost-game.conflicts
           && cfg.systemd.targets.gameboost-idle.wantedBy == [ ]
           && hasInfix "gameboost-idle.target" cfg.systemd.services.gameboost.serviceConfig.ExecStartPre
           && (!cfg.services.printing.enable
               || (elem "gameboost-idle.target" cfg.systemd.sockets.cups.partOf
                   && cfg.systemd.sockets.cups.wantedBy == [ "gameboost-idle.target" ]));
-        # Nix builds in a top-level slice GameBoost can demote.
         gameboost-builds-slice = cfg.systemd.services.nix-daemon.serviceConfig.Slice == "builds.slice";
         gameboost-inhibit = cfg.systemd.services."gameboost-inhibit@".serviceConfig.User == "%i"
           && elem "gameboost.service" cfg.systemd.services."gameboost-inhibit@".partOf;
@@ -199,8 +190,7 @@ let
       };
     };
 
-    # Stilra starts every app on battery, so the AC-only drop-ins are checked
-    # on Plasma.
+    # Stilra starts every app on battery, so AC-only drop-ins are checked on Plasma.
     laptop-plasma = {
       modules = [ (machine [ "intel" ] "laptop") { dotfiles.desktop = mkForce "plasma"; } ];
       checks = cfg: {
@@ -271,8 +261,7 @@ let
     falls-back = find [ "/tmp" ] == "fallback";
   };
 
-  # A misspelt bundle must stop the build, not be ignored.
-  # (The list is lazy: deepSeq forces the elements, where the check happens.)
+  # A misspelt bundle must fail; deepSeq forces the lazy elements where the check runs.
   typo = let
     bundles = (eval [ (amdWith { tester = tester // { bundles = [ "gamng" ]; }; }) ])
       .dotfiles.users.tester.bundles;

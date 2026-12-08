@@ -1,18 +1,13 @@
-# NixOS VM test for GameBoost: a fake game is detected, the session-wide
-# changes are made and undone, and a killed daemon restores and recovers.
+# NixOS VM test for GameBoost: detection, apply/undo, and recovery from a killed daemon.
 #
 #   nix build .#checks.x86_64-linux.gameboost -L
 #
-# Standalone: only the gameboost module and stubs for the two options it
-# reads, so the test doesn't depend on this machine's hardware config. The VM
-# has no cpufreq, amdgpu or NVMe; those paths are not covered here.
+# Standalone (module plus option stubs). No cpufreq, amdgpu or NVMe in the VM.
 { pkgs }:
 
 let
-  # A program whose command line matches "/Games/.+\.x86_64": the coreutils
-  # tools are one multi-call binary, so a copy of `sleep` wouldn't run.
-  # "Fake.x86_64 SECONDS AFTER" also starts a helper ("sleep 6001") AFTER
-  # seconds in, as games start shader compilers and crash handlers.
+  # Matches "/Games/.+\.x86_64" (a copied multi-call `sleep` wouldn't run).
+  # "Fake.x86_64 SECONDS AFTER" starts a helper ("sleep 6001") after AFTER seconds.
   fakeGame = pkgs.runCommandCC "fake-game" { } ''
     mkdir -p "$out/Games/Fake"
     cat > game.c <<'EOF'
@@ -60,7 +55,7 @@ pkgs.testers.runNixOSTest {
     };
 
     config = {
-      # gameboost.service is wanted by graphical.target, as on the desktop.
+      # gameboost.service is wanted by graphical.target.
       systemd.defaultUnit = "graphical.target";
 
       users.users.alice = { isNormalUser = true; uid = 1000; linger = true; };

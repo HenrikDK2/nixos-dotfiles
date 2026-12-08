@@ -1,24 +1,19 @@
 { ... }:
 
 {
-  # Compressed swap in RAM. When a game plus the desktop outgrow RAM, cold
-  # pages are compressed instead of the kernel OOM-killing a process.
+  # Compress cold pages instead of OOM-killing when a game outgrows RAM.
   zramSwap = {
     enable = true;
     algorithm = "zstd";
     memoryPercent = 50;
   };
 
-  # zswap is on by default in the CachyOS kernel; in front of zram it would
-  # compress the same pages twice.
+  # CachyOS enables zswap; in front of zram it compresses pages twice.
   boot.kernelParams = [ "zswap.enabled=0" ];
 
-  # CachyOS's value with zram: prefer compressing cold memory over dropping
-  # page cache the game may need again.
+  # CachyOS's zram value: compress cold memory before dropping page cache.
   boot.kernel.sysctl."vm.swappiness" = 150;
 
-  # systemd-oomd only acts on cgroups with ManagedOOM* set, and nothing here
-  # sets any (systemd.oomd.enable*Slice* are all off). It still wakes every
-  # second to check its empty list, so it is off.
+  # No cgroup sets ManagedOOM*, so oomd would only wake every second for nothing.
   systemd.oomd.enable = false;
 }
