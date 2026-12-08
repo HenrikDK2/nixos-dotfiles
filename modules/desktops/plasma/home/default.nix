@@ -19,8 +19,7 @@
       overrideConfig = true;
     };
 
-    # Plasma's fallback session restore: the session starts empty
-    # (startWithEmptySession), so there is nothing to restore.
+    # Session starts empty (startWithEmptySession): nothing to restore.
     xdg.configFile."autostart/org.kde.plasma-fallback-session-restore.desktop".text =
       "[Desktop Entry]\nType=Application\nName=Plasma Session Restore\nHidden=true\n";
   };

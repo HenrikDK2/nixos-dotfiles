@@ -1,14 +1,11 @@
-# The shared look of the desktops: the terminal palette (Konsole on Plasma,
-# Alacritty on Stilra) and the wallpaper collection. Modules read it as the
-# `theme` argument.
+# Shared desktop look (terminal palette, wallpapers), passed to modules as `theme`.
 {
-  # The Konsole "Clean" scheme, a Breeze-compatible dark palette. Each colour
-  # has a normal, a faint (dim) and an intense (bright) variant.
+  # Konsole's "Clean" scheme (Breeze dark); faint = dim, intense = bright.
   terminal = {
     background = { normal = "#232627"; faint = "#31363b"; intense = "#000000"; };
     foreground = { normal = "#fcfcfc"; faint = "#eff0f1"; intense = "#3daee9"; };
 
-    # The 8 ANSI colours, in order.
+    # ANSI colours 0-7, in order.
     colors = {
       black   = { normal = "#232627"; faint = "#31363b"; intense = "#7f8c8d"; };
       red     = { normal = "#ed1515"; faint = "#783228"; intense = "#c0392b"; };

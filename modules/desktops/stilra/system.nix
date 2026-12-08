@@ -14,13 +14,12 @@
       fi
       exec ${pkgs.kdePackages.ksshaskpass}/bin/ksshaskpass "$@"
     ''));
-    # Stilra's own greetd login screen. If it ever fails to start, log in
-    # on a text console (Ctrl+Alt+F2) and set this to false to return to SDDM.
+    # If it fails to start, set false from a text console (Ctrl+Alt+F2) for SDDM.
     services.stilra.greeter.enable = true;
 
     services.displayManager = {
       defaultSession = "stilra";
-      # Use SDDM to start Stilra if its greetd greeter is disabled.
+      # SDDM fallback when the greetd greeter is off.
       sddm = lib.mkIf (!(config.services.stilra.greeter.enable or false)) {
         enable = true;
         wayland.enable = true;

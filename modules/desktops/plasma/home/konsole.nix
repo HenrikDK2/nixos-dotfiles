@@ -2,10 +2,8 @@
 
 lib.mkIf host.isPlasma {
   home.packages = [
-    # The base Monaspace families only. The Frozen, Var and other NF builds
-    # of the full superfamily are about 670 MB that nothing names, and every
-    # font in the profile is re-indexed by fc-cache whenever
-    # home-manager-path builds (684 faces -> about 220).
+    # Base families only; the full set adds ~670 MB nothing uses, all re-indexed
+    # by fc-cache on every home-manager-path build.
     pkgs.monaspace.static
     # Nerd Font glyphs for fastfetch's icons (packages/monaspace-argon-nf.nix).
     flakePkgs.monaspace-argon-nf
@@ -20,7 +18,7 @@ lib.mkIf host.isPlasma {
       MainWindow.MenuBar = "Disabled";
     };
 
-    # The shared palette (desktops/common/files/theme.nix).
+    # Shared palette (desktops/common/files/theme.nix).
     customColorSchemes.Clean = {
       General = {
         Description = "Clean";

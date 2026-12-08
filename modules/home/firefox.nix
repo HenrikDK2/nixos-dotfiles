@@ -4,11 +4,8 @@ let
   addonUrl = name:
     "https://addons.mozilla.org/firefox/downloads/latest/${name}/latest.xpi";
 
-  # Assumes a current GPU generation, all of which decode AV1 in hardware:
-  # AMD RX 6000 and newer, NVIDIA RTX 30 and newer, Intel 11th gen (Xe) and
-  # newer. Older ones (RX 5000, Vega, Raven/Renoir APUs, GTX/RTX 20, Intel
-  # 10th gen and older) don't; set this to false there (check for AV1 in
-  # `vainfo`). With no GPU detected, AV1 is turned off as for those.
+  # RX 6000+, RTX 30+ and Intel Xe+ decode AV1; set false for older GPUs (check
+  # `vainfo`). No detected GPU counts as no AV1.
   gpuDecodesAv1 = host.gpu != [ ];
 in
 {
@@ -34,20 +31,16 @@ in
       BlockAboutConfig = false;
       DontCheckDefaultBrowser = true;
 
-      # Desktops only: no detectportal.firefox.com requests at startup and on
-      # every network change. Laptops keep Firefox's default (on, not locked)
-      # so hotel/cafe Wi-Fi login pages are still detected.
+      # Laptops keep captive-portal checks for hotel/cafe Wi-Fi logins.
       CaptivePortal = lib.mkIf (!host.isLaptop) false;
 
-      # Block every AI feature (sidebar chatbot, link-preview summaries, smart
-      # tab groups, PDF alt text, speech recognition), so no models are
-      # downloaded or run. Local translations stay available.
+      # No AI features, so no models are downloaded or run; local translation stays.
       AIControls = {
         Default.Value = "blocked";
         Translations.Value = "available";
       };
 
-      # New tab page: no sponsored tiles or story feeds to fetch and render.
+      # No sponsored tiles or stories on the new tab page.
       FirefoxHome = {
         SponsoredTopSites = false;
         SponsoredStories = false;
@@ -63,8 +56,7 @@ in
         MoreFromMozilla = false;
       };
 
-      # Address bar: no sponsored suggestions, and keystrokes are not sent
-      # to Mozilla's online suggestion service.
+      # Address bar keystrokes stay off Mozilla's online suggestion service.
       FirefoxSuggest = {
         SponsoredSuggestions = false;
         OnlineEnabled = false;
@@ -99,29 +91,24 @@ in
       settings = {
         "browser.startup.homepage" = "https://duckduckgo.com";
 
-        # Write the session (open tabs) at most once a minute instead of every
-        # 15 s; a crash can lose up to a minute of tab changes.
+        # Save the session every 60 s, not 15 s; a crash can lose a minute of tabs.
         "browser.sessionstore.interval" = 60000;
 
-        # Fewer content processes: 1 spare instead of 3, no preloaded new tab,
-        # and one process per site instead of up to 4 (Fission stays on). A
-        # tab for a new site opens a little slower, and a hung tab can stall
-        # its site's other tabs.
+        # Fewer content processes (Fission stays on): new-site tabs open a bit
+        # slower, and a hung tab can stall its site's other tabs.
         "dom.ipc.processPrelaunch.fission.number" = 1;
         "browser.newtab.preload" = false;
         "dom.ipc.processCount.webIsolated" = 1;
         "dom.ipc.processCount" = 4;
 
-        # Unload tabs when MemAvailable drops below 10% (off on Linux
-        # upstream), typically during a game; better than swapping them to zram.
+        # Unload tabs under 10% MemAvailable (off on Linux upstream), not swap to zram.
         "browser.tabs.unloadOnLowMemory" = true;
         "browser.low_commit_space_threshold_percent" = 10;
 
-        # Keep 2 pages in the back/forward cache; older ones reload.
+        # Older back/forward pages reload.
         "browser.sessionhistory.max_total_viewers" = 2;
 
-        # No speculative work: link prefetch, DNS prefetch, and connections
-        # opened on hover or while typing in the address bar.
+        # No speculative prefetching or connections.
         "network.prefetch-next" = false;
         "network.dns.disablePrefetch" = true;
         "network.http.speculative-parallel-limit" = 0;
@@ -133,9 +120,7 @@ in
         "browser.newtabpage.activity-stream.showWeather" = false;
         "browser.region.update.enabled" = false;
 
-        # Without hardware AV1 decode, sites like YouTube send AV1 anyway and
-        # it is decoded on the CPU; turning AV1 off makes them send VP9 or
-        # H.264, which the GPU decodes.
+        # Else sites send AV1 anyway and the CPU decodes it; this gets VP9/H.264.
         "media.av1.enabled" = lib.mkIf (!gpuDecodesAv1) false;
       };
     };

@@ -1,17 +1,12 @@
 { flakePkgs, pkgs, host, ... }:
 
 {
-  # A fallback for apps that find no theme (the "default" icon theme); the
-  # desktop sets the real cursor. On Plasma that comes from System Settings
-  # (kcminputrc): KWin reads it, and Plasma passes it to XWayland and GTK
-  # apps. The XCURSOR_THEME/XCURSOR_SIZE this module puts in
-  # hm-session-vars.sh are left out of the Plasma session on purpose: KWin
-  # prefers them over kcminputrc, so the System Settings cursor would be
-  # ignored at every login.
+  # Fallback for apps with no theme; the desktop sets the real cursor. Plasma omits
+  # the XCURSOR_* vars this sets, as KWin would prefer them over System Settings.
   home.pointerCursor = {
     enable = true;
 
-    # Stilra uses the dark Sunity theme it packages; other desktops keep Adwaita.
+    # Sunity: the dark theme Stilra packages.
     name = if host.isStilra then "Sunity-cursors" else "Adwaita";
     package =
       if host.isStilra

@@ -4,7 +4,7 @@ lib.mkIf host.isStilra {
   home.packages = [ pkgs.tux-manager ];
 
   programs.stilra.settings = {
-    # display.scale from settings.nix, else 1.15.
+    # display.scale from settings.nix.
     output.scale = lib.defaultTo 1.15 host.scale;
     keyboard-layouts = [ "dk" ];
 

@@ -1,6 +1,4 @@
-# Per-user Stilra configuration, by topic. All Stilra components are
-# enabled by default by the upstream modules. The autostart apps are added
-# by modules/internal/home/autostart/stilra.nix.
+# Per-user Stilra config; autostart apps come from internal/home/autostart/stilra.nix.
 { inputs, host, lib, ... }:
 
 {

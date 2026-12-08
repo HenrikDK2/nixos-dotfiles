@@ -1,11 +1,8 @@
 { config, host, lib, pkgs, ... }:
 
 let
-  # nixpkgs deletes KDE's service cache (ksycoca) at every login (twice) and
-  # every switch, because KDE can't see changes inside /nix/store; the first
-  # KDE process then rebuilds it from scratch on the login path. Only delete
-  # it when the system (which includes Home Manager) actually changed. Apps
-  # in ~/.local/share/applications are still picked up by KDE itself.
+  # nixpkgs deletes ksycoca every login and switch, forcing a rebuild on the
+  # login path; only delete it when the system changed.
   rebuildSycocaIfChanged = ''
     cache="''${XDG_CACHE_HOME:-$HOME/.cache}"
     # Shell builtins only (the subshell forks but execs nothing); readlink
@@ -24,39 +21,21 @@ lib.mkIf host.isPlasma {
   system.userActivationScripts.rebuildSycoca = lib.mkForce rebuildSycocaIfChanged;
   systemd.user.services.nixos-rebuild-sycoca.script = lib.mkForce rebuildSycocaIfChanged;
 
-  # Session services with nothing to do here, masked:
-  # - KDE's UnifiedPush distributor: push for NeoChat/Tokodon/Itinerary,
-  #   none of which are installed; it only idles all session.
-  # - The GTK global-menu proxy: there is no global menu in the panel or
-  #   title bar to feed.
-  # - kaccess: only forwards X11 bell events to KWin, so old X11/XWayland
-  #   apps ringing the terminal bell are now silent.
-  # - Baloo (indexing is off, it only ran its ExecCondition) and the login
-  #   sound.
-  # - The login splash: a QML process animating while the autostart apps load.
-  #   home/workspace.nix points its D-Bus name at this masked unit.
-  # - DrKonqi: core_pattern sends every dump to /dev/null (system-tuning), so
-  #   its journal scan, cleanup and Sentry path watch never find anything.
-  # - KRunner: Look (Meta+Space) is the launcher and KRunner's own shortcut
-  #   is unbound. It ships in plasma-workspace (not kdePackages.krunner, which
-  #   is only the runner library Kickoff loads in-process) and is D-Bus
-  #   activated, so masking the unit is what keeps it from starting.
+  # Session services with nothing to do here, masked.
   systemd.user.services = {
-    # Session restore: a qdbus call to ksmserver at every login, which returns
-    # at once when the session starts empty (startWithEmptySession in
-    # home/kwin.nix; plasma-manager stores it as "emptySession"). Masked only
-    # while every user has that, so picking a restore mode there unmasks it.
+    # No-op with an empty session (home/kwin.nix, stored as "emptySession");
+    # masked only while every user has that.
     plasma-restoresession = lib.mkIf (lib.all
       (u: u.programs.plasma.session.sessionRestore.restoreOpenApplicationsOnLogin == "emptySession")
       (lib.attrValues config.home-manager.users)) { enable = false; };
-    kunifiedpush-distributor.enable = false;
-    plasma-gmenudbusmenuproxy.enable = false;
-    plasma-kaccess.enable = false;
-    kde-baloo.enable = false;
+    kunifiedpush-distributor.enable = false;   # for NeoChat/Tokodon/Itinerary, none installed
+    plasma-gmenudbusmenuproxy.enable = false;  # no global menu
+    plasma-kaccess.enable = false;             # only forwards X11 bells to KWin
+    kde-baloo.enable = false;                  # indexing is off
     plasma-startupsound.enable = false;
-    plasma-ksplash.enable = false;
-    plasma-krunner.enable = false;
-    drkonqi-coredump-pickup.enable = false;
+    plasma-ksplash.enable = false;             # home/workspace.nix points its D-Bus name here
+    plasma-krunner.enable = false;             # Look is the launcher; D-Bus-activated, so mask
+    drkonqi-coredump-pickup.enable = false;    # core_pattern discards dumps (system-tuning)
     # plasma-core.target wants it directly, so the timer mask alone isn't enough.
     drkonqi-coredump-cleanup.enable = false;
   };
@@ -67,12 +46,10 @@ lib.mkIf host.isPlasma {
     drkonqi-coredump-cleanup.enable = false;
   };
 
-  # Plain drop-ins on Plasma's own units (systemd.user.services would also add
-  # NixOS's default PATH and locale variables to them).
+  # Plain drop-ins: systemd.user.services would add NixOS's PATH and locale vars.
   systemd.user.units = {
-    # libddcutil's display-recheck thread wakes every 100 ms all session.
-    # DDC/CI (monitor brightness over the cable) needs read/write access to
-    # /dev/i2c-*, which only hardware.i2c grants here, so it can't work anyway.
+    # libddcutil wakes every 100 ms, and DDC/CI can't work without hardware.i2c's
+    # /dev/i2c-* access anyway.
     "plasma-powerdevil.service" = lib.mkIf (!config.hardware.i2c.enable) {
       overrideStrategy = "asDropin";
       text = ''
@@ -81,13 +58,8 @@ lib.mkIf host.isPlasma {
       '';
     };
 
-    # Dolphin's FileManager1 daemon is started over D-Bus by "Show in folder"
-    # and never exits. The folder windows it opens run as their own app units
-    # and stay open. Stop it 15 minutes after it started (a fixed deadline, not
-    # an idle timer; 124 is timeout's exit code); the next call starts it
-    # again. A Properties dialog requested over FileManager1
-    # (ShowItemProperties) runs inside the daemon and closes at that mark;
-    # nothing here uses that call, as apps open Properties themselves.
+    # The FileManager1 daemon ("Show in folder") never exits: stop it 15 min after
+    # start (fixed deadline; 124 = timeout's exit). Opened windows stay.
     "plasma-dolphin.service" = {
       overrideStrategy = "asDropin";
       text = ''
@@ -100,8 +72,7 @@ lib.mkIf host.isPlasma {
   };
 
   services = {
-    # cupsd turns colord on; KWin does display ICC itself, and colord-kde's
-    # kded module is X11-only.
+    # Pulled in by cupsd; KWin does ICC itself and colord-kde is X11-only.
     colord.enable = false;
     geoclue2.enable = false;
 
@@ -117,11 +88,9 @@ lib.mkIf host.isPlasma {
     plasma6.excludePackages = with pkgs.kdePackages; [
       kate
       qrca
-      # Installed only because fwupd is on; firmware updates still work with
-      # `fwupdmgr`.
+      # Pulled in by fwupd; `fwupdmgr` still updates firmware.
       discover
-      # Unused here: remote desktop server, music player, offline help and the
-      # on-screen keyboard (no touchscreen).
+      # Unused: remote desktop, music player, offline help, on-screen keyboard.
       krdp
       elisa
       khelpcenter

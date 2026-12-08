@@ -1,8 +1,7 @@
 { config, pkgs, user, lib, ... }:
 
 let
-  # The seeded config names paths in the user's home (save path, log folder,
-  # theme file); the repo copy has @HOME@ in their place.
+  # Repo config has @HOME@ in place of home paths (save path, logs, theme).
   configSeed = pkgs.runCommand "qBittorrent" { } ''
     cp -r ${./files/.config/qBittorrent} $out
     chmod -R u+w $out

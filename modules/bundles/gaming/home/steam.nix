@@ -1,16 +1,11 @@
 { config, flakePkgs, host, user, lib, pkgs, ... }:
 
 let
-  # Default compatibility tool for all Steam titles (Steam > Settings >
-  # Compatibility). Steam's own list can still override it per game.
+  # Default compatibility tool for all titles; per-game choices still override it.
   defaultCompatTool = "proton-cachyos-x86_64-v3";
 
-  # Writes the default into Steam's config.vdf at login, before Steam's
-  # autostart, and only when it changed since the last successful run: a
-  # stamp holds the tool name. After that, a different default picked in
-  # Steam's settings stays until the value here changes. Skipped while Steam
-  # runs (Steam rewrites config.vdf on exit) and before Steam's first start
-  # (no config.vdf yet); both retry at the next login.
+  # Writes it into config.vdf at login only when it changed (stamp), so a default
+  # picked in Steam sticks. Skipped while Steam runs: it rewrites config.vdf on exit.
   setDefaultProton = pkgs.writeShellApplication {
     name = "steam-set-default-proton";
     runtimeInputs = with pkgs; [ coreutils diffutils gawk procps ];
@@ -57,14 +52,13 @@ in
       name = "Steam";
       exec = "${pkgs.steam}/bin/steam";
       minimizedFlag = "-silent";
-      # Steam prints constantly and keeps its own logs in
-      # ~/.local/share/Steam/logs, so the journal copy is just writes.
+      # Constant output, already logged in ~/.local/share/Steam/logs.
       discardOutput = true;
-      # Stilra starts Steam on battery too; other desktops skip it then.
+      # Stilra starts Steam on battery too.
       onlyOnAC = !host.isStilra;
       workspace = 2;
       tileSlot = 3;
-      # Its main window's X11 class.
+      # Main window's X11 class.
       windowIds = [ "Steam" ];
     };
 
@@ -75,8 +69,7 @@ in
     systemd.user.services.steam-set-default-proton = {
       Unit = {
         Description = "Set Steam's default compatibility tool";
-        # Steam is started by its XDG autostart entry (absent on laptops on
-        # battery, where Before= on it is a no-op).
+        # Steam's XDG autostart unit; absent on battery, where this is a no-op.
         Before = [ "app-steam@autostart.service" "xdg-desktop-autostart.target" ];
       };
       Service = {
@@ -88,8 +81,5 @@ in
   };
 }
 
-### Below is a clean way to redirect to another .exe in steam launch options
-# cmd=(%command%); cmd[-1]="/path/to/your/custom.exe"; "${cmd[@]}"
-
-# Possible to add envs like this:
-# cmd=(%command%); cmd[-1]="/path/to/your/custom.exe"; env PROTON_LOG=1 "${cmd[@]}"
+# Launch option to run another .exe (env vars optional):
+# cmd=(%command%); cmd[-1]="/path/to/custom.exe"; env PROTON_LOG=1 "${cmd[@]}"

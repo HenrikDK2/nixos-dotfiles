@@ -3,8 +3,7 @@
 {
   imports = [ ./cursor.nix ];
 
-  # xdg-user-dirs-update at every login: the folders already exist. Deleted
-  # ones are no longer recreated.
+  # No xdg-user-dirs-update at login; deleted folders stay deleted.
   xdg.configFile."autostart/xdg-user-dirs.desktop".text =
     "[Desktop Entry]\nType=Application\nName=User folders update\nHidden=true\n";
 

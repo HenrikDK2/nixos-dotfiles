@@ -1,5 +1,4 @@
-# Alacritty, matching the Konsole "Clean" profile on Plasma: the same
-# palette, size, opacity and blur (desktops/common/files/theme.nix).
+# Alacritty, matching Plasma's Konsole "Clean" profile (common/files/theme.nix).
 { flakePkgs, helpers, host, theme, lib, pkgs, ... }:
 
 lib.mkIf host.isStilra {

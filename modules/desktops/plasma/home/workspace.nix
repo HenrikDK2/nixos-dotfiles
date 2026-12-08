@@ -11,15 +11,13 @@ lib.mkIf host.isPlasma {
     };
 
     wallpaperSlideShow = {
-      # Cropped to the monitor at login by display-fit.nix; this link points
-      # at the crops (or at the originals when no monitor could be read).
+      # Crops made at login by display-fit.nix (originals if no monitor was read).
       path = "${config.xdg.dataHome}/wallpapers/slideshow";
       interval = 1200;
     };
   };
 
-  # The look-and-feel apply (apply_themes, priority 1) writes Breeze's splash
-  # back into ksplashrc, so turn it off again right after.
+  # The look-and-feel apply (priority 1) writes Breeze's splash back to ksplashrc.
   programs.plasma.startup.startupScript."ksplash_none" = {
     priority = 8;
     text = ''
@@ -28,13 +26,8 @@ lib.mkIf host.isPlasma {
     '';
   };
 
-  # Each login sends the splash three progress calls over D-Bus. Plasma's own
-  # activation file for its name starts plasma_waitforname, which then sits in
-  # a transient unit for 60 s waiting for a splash that never starts. Point
-  # activation at the splash unit instead: it is masked (system.nix), so the
-  # calls fail at once and nothing starts. Only while it is masked: unmasked,
-  # this file would start the splash on the first call, even with Engine=none.
-  # dbus-broker uses SystemdService; Exec is for dbus-daemon without systemd.
+  # Else plasma_waitforname waits 60 s each login for a splash that never starts.
+  # Activating the masked unit (system.nix) fails at once; only safe while masked.
   xdg.dataFile."dbus-1/services/org.kde.KSplash.service" =
     lib.mkIf (!(osConfig.systemd.user.services.plasma-ksplash.enable or true)) {
       text = ''
