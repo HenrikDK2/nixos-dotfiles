@@ -28,37 +28,21 @@
     };
   };
 
-  outputs = inputs@{ nixpkgs, home-manager, plasma-manager, ... }:
+  outputs = inputs@{ nixpkgs, ... }:
     let
       lib = nixpkgs.lib;
       helpers = import ./lib { inherit lib; };
-
-      # Every module under modules/, split into NixOS and Home Manager ones.
-      # Each module switches itself on from the dotfiles.* options, so all of
-      # them are always imported.
-      modules = helpers.importModules ./modules;
     in
     {
+      # Every NixOS module under modules/ is imported; each one switches itself
+      # on from the dotfiles.* options that settings.nix sets. Home Manager
+      # modules are added by modules/internal/home-manager.nix.
       nixosConfigurations.nixos = lib.nixosSystem {
         specialArgs = { inherit inputs helpers; };
-
         modules = [
           /etc/nixos/hardware-configuration.nix
           { dotfiles = import ./settings.nix; }
-          home-manager.nixosModules.home-manager
-          {
-            home-manager = {
-              useGlobalPkgs = true;
-              useUserPackages = true;
-              backupFileExtension = "backup";
-              extraSpecialArgs = { inherit inputs helpers; };
-
-              # Loaded for every user so its options always exist; it does
-              # nothing unless programs.plasma.enable is set.
-              sharedModules = [ plasma-manager.homeModules.plasma-manager ] ++ modules.home;
-            };
-          }
-        ] ++ modules.system;
+        ] ++ (helpers.importModules ./modules).system;
       };
 
       # VM tests: nix build .#checks.x86_64-linux.gameboost -L
