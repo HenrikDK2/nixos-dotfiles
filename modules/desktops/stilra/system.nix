@@ -4,14 +4,6 @@
   imports = [ inputs.stilra.nixosModules.stilra ];
 
   config = lib.mkIf host.isStilra {
-    # The pinned Stilra profiler still looks up perf in linuxPackages.
-    # Remove this overlay once Stilra uses pkgs.perf directly.
-    nixpkgs.overlays = [
-      (final: prev: {
-        linuxPackages = prev.linuxPackages // { inherit (final) perf; };
-      })
-    ];
-
     programs.stilra.enable = true;
     # Let the user manager enforce CPU sets on Paseo and its agent processes.
     systemd.services."user@".serviceConfig.Delegate = "cpu cpuset memory pids";
