@@ -13,7 +13,7 @@
     max-jobs = "auto";
     cores = 0;
 
-    # The x86-64-v3 binary cache is added by nixos-x86-64-v3-repo's module.
+    # The x86-64-v3 binary cache is added by internal/x86-64-v3.nix.
   };
 
   # Unattended Nix work runs in background.slice (maintenance.nix). Builds

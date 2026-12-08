@@ -1,7 +1,7 @@
 {
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
-    # Only its lib is used here (its overlay and tuning helpers), so it reads
+    # Only its packages are used here (packages/default.nix), so it reads
     # this flake's nixpkgs instead of fetching a whole nixpkgs of its own on
     # every update. The kernel and lookapp keep their pinned nixpkgs, so the
     # built system and its binary cache hits are unchanged.
@@ -28,7 +28,7 @@
     };
   };
 
-  outputs = inputs@{ nixpkgs, nixos-x86-64-v3-repo, home-manager, plasma-manager, ... }:
+  outputs = inputs@{ nixpkgs, home-manager, plasma-manager, ... }:
     let
       lib = nixpkgs.lib;
       helpers = import ./lib { inherit lib; };
@@ -45,7 +45,6 @@
         modules = [
           /etc/nixos/hardware-configuration.nix
           { dotfiles = import ./settings.nix; }
-          nixos-x86-64-v3-repo.nixosModules.default
           home-manager.nixosModules.home-manager
           {
             home-manager = {

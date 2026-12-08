@@ -1,4 +1,4 @@
-{ inputs, pkgs, host, ... }:
+{ flakePkgs, pkgs, host, ... }:
 
 {
   # A fallback for apps that find no theme (the "default" icon theme); the
@@ -15,7 +15,7 @@
     name = if host.isStilra then "Sunity-cursors" else "Adwaita";
     package =
       if host.isStilra
-      then inputs.stilra.packages.${pkgs.stdenv.hostPlatform.system}.sunity-cursors
+      then flakePkgs.sunity-cursors
       else pkgs.adwaita-icon-theme;
     size = 24;
 

@@ -1,8 +1,8 @@
-{ host, lib, pkgs, ... }:
+{ flakePkgs, host, lib, ... }:
 
 lib.mkIf host.isPlasma {
   home.packages = [
-    pkgs.lookapp-lto-x86_64-v3
+    flakePkgs.lookapp-lto-x86_64-v3
   ];
 
   programs.lookapp = {

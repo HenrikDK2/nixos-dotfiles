@@ -1,4 +1,4 @@
-{ config, host, user, lib, pkgs, ... }:
+{ config, flakePkgs, host, user, lib, pkgs, ... }:
 
 let
   # Default compatibility tool for all Steam titles (Steam > Settings >
@@ -66,7 +66,7 @@ in
 
     # Expose CachyOS Proton to Steam.
     xdg.dataFile."Steam/compatibilitytools.d/proton-cachyos-x86_64-v3".source =
-      "${pkgs.proton-cachyos-x86_64-v3}/share/steam/compatibilitytools.d/proton-cachyos-x86_64-v3";
+      "${flakePkgs.proton-cachyos-x86_64-v3}/share/steam/compatibilitytools.d/proton-cachyos-x86_64-v3";
 
     systemd.user.services.steam-set-default-proton = {
       Unit = {

@@ -1,4 +1,4 @@
-{ config, inputs, host, lib, pkgs, ... }:
+{ config, flakePkgs, inputs, host, lib, pkgs, ... }:
 
 let
   tileSlots = {
@@ -30,11 +30,7 @@ in
     home.packages = [
       pkgs.tux-manager
       pkgs.monaspace.static
-      # Same Nerd Font fallback as the Konsole module, without the 670 MB superfamily.
-      (pkgs.runCommandLocal "monaspace-argon-nf" { } ''
-        install -Dm444 -t $out/share/fonts/opentype \
-          ${pkgs.monaspace.nerdfonts}/share/fonts/opentype/MonaspaceArgonNF-{Regular,Bold,Italic,BoldItalic}.otf
-      '')
+      flakePkgs.monaspace-argon-nf
     ];
 
     # Record Stilra performance traces from login (dumped with stilra-profile).

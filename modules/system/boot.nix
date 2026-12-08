@@ -1,8 +1,7 @@
-
-{ config, pkgs, host, lib, ... }:
+{ config, flakePkgs, host, lib, ... }:
 
 {
-  boot.kernelPackages = pkgs.linux-cachyos-latest-lto-x86_64-v3;
+  boot.kernelPackages = flakePkgs.linux-cachyos-latest-lto-x86_64-v3;
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
   boot.loader.systemd-boot.memtest86.enable = true;

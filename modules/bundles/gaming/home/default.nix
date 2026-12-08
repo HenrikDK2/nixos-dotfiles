@@ -1,4 +1,4 @@
-{ config, user, lib, pkgs, ... }:
+{ config, flakePkgs, user, lib, pkgs, ... }:
 
 {
   imports = [
@@ -10,7 +10,7 @@
   config = lib.mkIf (user.has "gaming") {
     home.packages = with pkgs; [
       gamescope
-      proton-cachyos-x86_64-v3
+      flakePkgs.proton-cachyos-x86_64-v3
       protontricks
       protonplus
 

@@ -1,4 +1,4 @@
-{ host, lib, pkgs, ... }:
+{ flakePkgs, host, lib, pkgs, ... }:
 
 lib.mkIf host.isPlasma {
   home.packages = [
@@ -7,14 +7,8 @@ lib.mkIf host.isPlasma {
     # font in the profile is re-indexed by fc-cache whenever
     # home-manager-path builds (684 faces -> about 220).
     pkgs.monaspace.static
-    # fastfetch's Kernel, Packages and CPU icons are Nerd Font glyphs that
-    # fontconfig takes from Monaspace Argon NF by fallback. Keep its four
-    # standard styles so those icons render exactly as before (Symbols Nerd
-    # Font draws them about 1.4x larger, not fitted to the terminal cell).
-    (pkgs.runCommandLocal "monaspace-argon-nf" { } ''
-      install -Dm444 -t $out/share/fonts/opentype \
-        ${pkgs.monaspace.nerdfonts}/share/fonts/opentype/MonaspaceArgonNF-{Regular,Bold,Italic,BoldItalic}.otf
-    '')
+    # Nerd Font glyphs for fastfetch's icons (packages/monaspace-argon-nf.nix).
+    flakePkgs.monaspace-argon-nf
   ];
 
   programs.konsole = {

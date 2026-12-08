@@ -1,4 +1,4 @@
-{ pkgs, config, host, lib, ... }:
+{ pkgs, config, flakePkgs, host, lib, ... }:
 
 let
   # Detected vendors; hybrid laptops list two (e.g. [ "intel" "nvidia" ]),
@@ -80,7 +80,7 @@ in
       hardware.amdgpu.overdrive.enable = true;
 
       # Mesa built for x86-64-v3: needs a CPU with AVX2 (Haswell / Zen 1 and newer).
-      hardware.graphics.package = pkgs.mesa-x86_64-v3;
+      hardware.graphics.package = flakePkgs.mesa-x86_64-v3;
 
       boot.kernelParams = [
         "amdgpu.msi=1"                # Enable Message Signaled Interrupts (MSI) for AMD GPUs; can improve interrupt handling/stability
