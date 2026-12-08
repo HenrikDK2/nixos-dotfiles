@@ -1,10 +1,10 @@
-{ pkgs, config, lib, ... }:
+{ pkgs, config, host, lib, ... }:
 
 let
   # Detected vendors; hybrid laptops list two (e.g. [ "intel" "nvidia" ]),
   # and each vendor's block below applies on its own.
-  gpu = config.dotfiles.hardware.gpu;
-  isDesktop = config.dotfiles.hardware.formFactor == "desktop";
+  gpu = host.gpu;
+  isDesktop = !host.isLaptop;
 in
 {
   config = lib.mkMerge [

@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, host, lib, pkgs, ... }:
 
 let
   # nixpkgs deletes KDE's service cache (ksycoca) at every login (twice) and
@@ -20,7 +20,7 @@ let
     fi
   '';
 in
-lib.mkIf (config.dotfiles.desktop == "plasma") {
+lib.mkIf host.isPlasma {
   system.userActivationScripts.rebuildSycoca = lib.mkForce rebuildSycocaIfChanged;
   systemd.user.services.nixos-rebuild-sycoca.script = lib.mkForce rebuildSycocaIfChanged;
 

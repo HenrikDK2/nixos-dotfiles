@@ -1,6 +1,6 @@
-{ lib, osConfig, pkgs, ... }:
+{ host, lib, pkgs, ... }:
 
-lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
+lib.mkIf host.isPlasma {
   home.packages = [
     pkgs.lookapp-lto-x86_64-v3
   ];

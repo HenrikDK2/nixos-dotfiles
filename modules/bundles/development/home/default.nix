@@ -1,7 +1,7 @@
-{ config, lib, pkgs, ... }:
+{ config, user, lib, pkgs, ... }:
 
 {
-  config = lib.mkIf (lib.elem "development" config.dotfiles.bundles) {
+  config = lib.mkIf (user.has "development") {
     home.packages = with pkgs; [
       zed-editor
       nodejs_latest

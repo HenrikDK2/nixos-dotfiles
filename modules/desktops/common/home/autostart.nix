@@ -1,11 +1,8 @@
 # Renders dotfiles.autostart (declared in modules/home/default.nix) as XDG
 # autostart entries for Plasma and COSMIC. Stilra uses its own app blocks.
-{ config, lib, osConfig, pkgs, ... }:
+{ config, host, lib, pkgs, ... }:
 
 let
-  isPlasma = osConfig.dotfiles.desktop == "plasma";
-  isLaptop = osConfig.dotfiles.hardware.formFactor == "laptop";
-
   # The delay and Plasma's autostart-after=panel give the tray time to
   # appear, so apps that minimise to it find it there.
   desktopEntry = e: ''
@@ -13,7 +10,7 @@ let
     Type=Application
     Name=${e.name}
     Exec=${pkgs.bash}/bin/bash -c "${pkgs.coreutils}/bin/sleep ${toString e.delay}; exec ${e.exec}"
-  '' + lib.optionalString isPlasma ''
+  '' + lib.optionalString host.isPlasma ''
     X-KDE-autostart-after=panel
   '';
 
@@ -36,7 +33,7 @@ in
 {
   xdg.autostart.enable = true;
 
-  xdg.configFile = entries // lib.optionalAttrs isLaptop acOnly // {
+  xdg.configFile = entries // lib.optionalAttrs host.isLaptop acOnly // {
     # xdg-user-dirs-update at every login: the folders already exist. Deleted
     # ones are no longer recreated.
     "autostart/xdg-user-dirs.desktop".text =

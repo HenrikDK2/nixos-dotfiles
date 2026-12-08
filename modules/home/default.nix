@@ -21,7 +21,7 @@ in
       defaultText = lib.literalMD "this user's `bundles` from settings.nix";
       description = ''
         This user's feature bundles. Feature modules check it with
-        `lib.elem "<bundle>" config.dotfiles.bundles`.
+        `user.has "<bundle>"` (modules/internal/home/user.nix).
       '';
     };
 

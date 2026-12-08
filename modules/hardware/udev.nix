@@ -1,4 +1,4 @@
-{ config, pkgs, lib, helpers, ... }:
+{ config, pkgs, host, lib, helpers, ... }:
 
 let
   inherit (helpers.peripherals) wooting;
@@ -25,7 +25,7 @@ in
     # 1. SATA / HDD POWER MANAGEMENT
     # Desktops only: laptops keep the kernel and drive defaults (link power
     # saving, HDD spin-down) for battery life.
-    lib.optional (config.dotfiles.hardware.formFactor != "laptop") ''
+    lib.optional (!host.isLaptop) ''
       # SATA Active Link Power Management
       ACTION=="add", SUBSYSTEM=="scsi_host", KERNEL=="host*", ATTR{link_power_management_policy}=="*", ATTR{link_power_management_policy}="max_performance"
 

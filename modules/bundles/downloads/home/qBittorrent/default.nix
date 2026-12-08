@@ -1,4 +1,4 @@
-{ config, pkgs, lib, ... }:
+{ config, pkgs, user, lib, ... }:
 
 let
   # The seeded config names paths in the user's home (save path, log folder,
@@ -11,7 +11,7 @@ let
   '';
 in
 {
-  config = lib.mkIf (lib.elem "downloads" config.dotfiles.bundles) {
+  config = lib.mkIf (user.has "downloads") {
     home.packages = [
       pkgs.qbittorrent
     ];

@@ -1,6 +1,6 @@
-{ config, lib, ... }:
+{ host, lib, ... }:
 
-lib.mkIf (config.dotfiles.desktop == "cosmic") {
+lib.mkIf host.isCosmic {
   # cosmic-greeter runs under greetd, which xserver.nix already counts as a
   # display manager, so LightDM stays off without a guard here.
   services.desktopManager.cosmic.enable = true;
@@ -28,7 +28,7 @@ lib.mkIf (config.dotfiles.desktop == "cosmic") {
     geoclue2.enable = false;
 
     # GPU switching daemon; it only has something to do with two GPUs.
-    switcherooControl.enable = lib.length config.dotfiles.hardware.gpu > 1;
+    switcherooControl.enable = lib.length host.gpu > 1;
   };
 
   # gnome-keyring's SSH agent: started by its socket on the first ssh/ssh-add

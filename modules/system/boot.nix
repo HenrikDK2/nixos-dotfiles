@@ -1,5 +1,5 @@
 
-{ config, pkgs, lib, ... }:
+{ config, pkgs, host, lib, ... }:
 
 {
   boot.kernelPackages = pkgs.linux-cachyos-latest-lto-x86_64-v3;
@@ -44,7 +44,7 @@
 
   # Desktops only: staggered spin-up handling only matters for desktops with
   # several SATA drives.
-  ++ lib.optionals (config.dotfiles.hardware.formFactor != "laptop") [
+  ++ lib.optionals (!host.isLaptop) [
     "libahci.ignore_sss=1"          # Ignore the AHCI staggered spin-up flag, so all SATA drives spin up at once (faster boot)
   ];
 
@@ -85,7 +85,7 @@
   # Set by this oneshot instead of powerManagement.cpuFreqGovernor, which
   # pulls in cpupower: built locally from the patched CachyOS kernel source
   # at every kernel update, as no binary cache has it.
-  systemd.services.cpu-governor = lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") {
+  systemd.services.cpu-governor = lib.mkIf (!host.isLaptop) {
     description = "CPU frequency governor: performance";
     wantedBy = [ "multi-user.target" ];
     after = [ "systemd-modules-load.service" ];

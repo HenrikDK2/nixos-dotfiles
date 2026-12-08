@@ -1,8 +1,5 @@
-{ inputs, osConfig, pkgs, ... }:
+{ inputs, pkgs, host, ... }:
 
-let
-  stilra = osConfig.dotfiles.desktop == "stilra";
-in
 {
   # A fallback for apps that find no theme (the "default" icon theme); the
   # desktop sets the real cursor. On Plasma that comes from System Settings
@@ -15,9 +12,9 @@ in
     enable = true;
 
     # Stilra uses the dark Sunity theme it packages; other desktops keep Adwaita.
-    name = if stilra then "Sunity-cursors" else "Adwaita";
+    name = if host.isStilra then "Sunity-cursors" else "Adwaita";
     package =
-      if stilra
+      if host.isStilra
       then inputs.stilra.packages.${pkgs.stdenv.hostPlatform.system}.sunity-cursors
       else pkgs.adwaita-icon-theme;
     size = 24;

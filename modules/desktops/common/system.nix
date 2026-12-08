@@ -1,5 +1,5 @@
 # What every desktop gets, whichever one settings.nix picks.
-{ config, lib, pkgs, ... }:
+{ config, host, lib, pkgs, ... }:
 
 {
   # Plasma used to switch these on itself; the rest of the repo relies on
@@ -39,7 +39,7 @@
     # HID peripherals report their battery by uevent; nothing to poll on a
     # desktop.
     upower.noPollBatteries =
-      lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") true;
+      lib.mkIf (!host.isLaptop) true;
   };
 
   # The defaults add unifont, Noto CJK serif, FreeFont and TeX Gyre on top of

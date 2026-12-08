@@ -77,6 +77,20 @@ let
   isLaptop = !lib.inPureEvalMode && hasBattery "";
   gpu = if lib.inPureEvalMode then [ ] else detectGpu "";
 
+  # The facts most modules branch on, read from the dotfiles.* options.
+  # Every module gets them as its `host` argument (modules/internal/args.nix):
+  #   lib.mkIf host.isStilra { ... }
+  hostFacts = cfg: {
+    inherit (cfg) desktop;
+    isStilra = cfg.desktop == "stilra";
+    isPlasma = cfg.desktop == "plasma";
+    isCosmic = cfg.desktop == "cosmic";
+    isLaptop = cfg.hardware.formFactor == "laptop";
+    gpu = cfg.hardware.gpu;
+    # The fixed display scale from settings.nix, or null for the desktop's own.
+    scale = cfg.display.scale;
+  };
+
   # USB IDs of the keyboards and mice set up by name.
   peripherals = import ./peripherals.nix;
 
@@ -94,5 +108,5 @@ let
         candidates;
 in
 {
-  inherit importModules hasBattery isLaptop gpu peripherals findCheckout;
+  inherit importModules hasBattery isLaptop gpu hostFacts peripherals findCheckout;
 }

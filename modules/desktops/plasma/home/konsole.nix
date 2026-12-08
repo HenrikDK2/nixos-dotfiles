@@ -1,6 +1,6 @@
-{ lib, osConfig, pkgs, ... }:
+{ host, lib, pkgs, ... }:
 
-lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
+lib.mkIf host.isPlasma {
   home.packages = [
     # The base Monaspace families only. The Frozen, Var and other NF builds
     # of the full superfamily are about 670 MB that nothing names, and every

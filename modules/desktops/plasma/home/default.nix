@@ -1,4 +1,4 @@
-{ lib, osConfig, ... }:
+{ host, lib, ... }:
 
 {
   imports = [
@@ -13,7 +13,7 @@
     ./lookapp.nix
   ];
 
-  config = lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
+  config = lib.mkIf host.isPlasma {
     programs.plasma = {
       enable = true;
       overrideConfig = true;

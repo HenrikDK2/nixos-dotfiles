@@ -1,7 +1,6 @@
-{ config, lib, osConfig, pkgs, ... }:
+{ config, host, user, lib, pkgs, ... }:
 
 let
-  isStilra = osConfig.dotfiles.desktop == "stilra";
   # Default compatibility tool for all Steam titles (Steam > Settings >
   # Compatibility). Steam's own list can still override it per game.
   defaultCompatTool = "proton-cachyos-x86_64-v3";
@@ -51,7 +50,7 @@ let
   };
 in
 {
-  config = lib.mkIf (lib.elem "gaming" config.dotfiles.bundles) {
+  config = lib.mkIf (user.has "gaming") {
     home.packages = [ pkgs.steam ];
 
     # stdout/stderr to /dev/null: Steam prints constantly and keeps its own
@@ -60,9 +59,9 @@ in
     dotfiles.autostart.steam = {
       name = "Steam";
       exec = "${pkgs.steam}/bin/steam"
-        + lib.optionalString (!isStilra) " -silent"
+        + lib.optionalString (!host.isStilra) " -silent"
         + " >/dev/null 2>&1";
-      onlyOnAC = !isStilra;
+      onlyOnAC = !host.isStilra;
     };
 
     # Expose CachyOS Proton to Steam.

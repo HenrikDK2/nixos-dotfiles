@@ -1,6 +1,6 @@
-{ lib, osConfig, ... }:
+{ host, lib, ... }:
 
-lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
+lib.mkIf host.isPlasma {
   xdg.dataFile = {
     "kwin/scripts/mastertile".source =
       ./files/kwin/mastertile;

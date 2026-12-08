@@ -1,7 +1,7 @@
-{ config, lib, osConfig, ... }:
+{ config, host, user, lib, ... }:
 
 {
-  config = lib.mkIf (lib.elem "communication" config.dotfiles.bundles) {
+  config = lib.mkIf (user.has "communication") {
     programs.thunderbird = {
       enable = true;
 
@@ -46,7 +46,7 @@
         };
 
         ExtensionSettings."farahats9@yahoo.com" =
-          if osConfig.dotfiles.desktop == "stilra" then {
+          if host.isStilra then {
             installation_mode = "blocked";
           } else {
             install_url = "https://addons.thunderbird.net/thunderbird/downloads/latest/simple-startup-minimizer/latest.xpi";

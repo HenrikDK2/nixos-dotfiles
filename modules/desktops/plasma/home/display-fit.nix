@@ -1,7 +1,7 @@
-{ config, lib, osConfig, pkgs, ... }:
+{ config, host, lib, pkgs, ... }:
 
 let
-  scale = osConfig.dotfiles.display.scale;
+  scale = host.scale;
   state = "${config.xdg.stateHome}/display-fit/xwayland-scale";
 
   display-fit = pkgs.writeShellApplication {
@@ -25,7 +25,7 @@ let
     text = builtins.readFile ./display-fit.sh;
   };
 in
-lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
+lib.mkIf host.isPlasma {
   # Monitor resolution is only known at login, so the wallpaper crop and the
   # scale happen then: after KWin is up (kscreen-doctor needs it) and before
   # plasmashell loads the wallpaper.

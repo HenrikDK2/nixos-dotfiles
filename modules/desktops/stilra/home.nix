@@ -1,7 +1,6 @@
-{ config, inputs, lib, osConfig, pkgs, ... }:
+{ config, inputs, host, lib, pkgs, ... }:
 
 let
-  isLaptop = osConfig.dotfiles.hardware.formFactor == "laptop";
   tileSlots = {
     thunderbird = 1;
     discord = 2;
@@ -15,7 +14,7 @@ let
   # Stilra launches configured apps itself.
   autostart = lib.mapAttrs' (name: app: lib.nameValuePair "app ${name}" ({
     start._words = [ "${pkgs.bash}/bin/bash" "-c" (
-      lib.optionalString (isLaptop && app.onlyOnAC)
+      lib.optionalString (host.isLaptop && app.onlyOnAC)
         "${pkgs.systemd}/bin/systemd-ac-power || exit 0; "
       + "exec ${app.exec}"
     ) ];
@@ -27,7 +26,7 @@ in
 {
   imports = [ inputs.stilra.homeManagerModules.stilra ];
 
-  config = lib.mkIf (osConfig.dotfiles.desktop == "stilra") {
+  config = lib.mkIf host.isStilra {
     home.packages = [
       pkgs.tux-manager
       pkgs.monaspace.static
@@ -108,7 +107,7 @@ in
         }
         // {
         output.scale =
-          if osConfig.dotfiles.display.scale == null then 1.15 else osConfig.dotfiles.display.scale;
+          if host.scale == null then 1.15 else host.scale;
         terminal = "alacritty";
         launcher = "stilra-seek";
         keyboard-layouts = [ "dk" ];

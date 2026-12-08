@@ -1,9 +1,9 @@
-{ config, lib, ... }:
+{ config, user, lib, ... }:
 
 {
   imports = [ ./tidal-hifi.nix ];
 
-  config = lib.mkIf (lib.elem "media" config.dotfiles.bundles) {
+  config = lib.mkIf (user.has "media") {
     programs.mpv = {
       enable = true;
 

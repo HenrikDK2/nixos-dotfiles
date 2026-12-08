@@ -1,4 +1,4 @@
-{ osConfig, lib, ... }:
+{ host, lib, ... }:
 
 let
   addonUrl = name:
@@ -9,7 +9,7 @@ let
   # newer. Older ones (RX 5000, Vega, Raven/Renoir APUs, GTX/RTX 20, Intel
   # 10th gen and older) don't; set this to false there (check for AV1 in
   # `vainfo`). With no GPU detected, AV1 is turned off as for those.
-  gpuDecodesAv1 = osConfig.dotfiles.hardware.gpu != [ ];
+  gpuDecodesAv1 = host.gpu != [ ];
 in
 {
   programs.firefox = {
@@ -37,7 +37,7 @@ in
       # Desktops only: no detectportal.firefox.com requests at startup and on
       # every network change. Laptops keep Firefox's default (on, not locked)
       # so hotel/cafe Wi-Fi login pages are still detected.
-      CaptivePortal = lib.mkIf (osConfig.dotfiles.hardware.formFactor != "laptop") false;
+      CaptivePortal = lib.mkIf (!host.isLaptop) false;
 
       # Block every AI feature (sidebar chatbot, link-preview summaries, smart
       # tab groups, PDF alt text, speech recognition), so no models are

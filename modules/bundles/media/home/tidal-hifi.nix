@@ -1,4 +1,4 @@
-{ config, pkgs, lib, ... }:
+{ config, pkgs, user, lib, ... }:
 
 let
   tidalConfigScript = pkgs.writeShellScript "tidal-config" ''
@@ -23,7 +23,7 @@ let
   '';
 in
 {
-  config = lib.mkIf (lib.elem "media" config.dotfiles.bundles) {
+  config = lib.mkIf (user.has "media") {
     home.packages = [
       pkgs.tidal-hifi
       pkgs.jq

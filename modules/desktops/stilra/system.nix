@@ -1,9 +1,9 @@
-{ config, inputs, lib, pkgs, ... }:
+{ config, inputs, host, lib, pkgs, ... }:
 
 {
   imports = [ inputs.stilra.nixosModules.stilra ];
 
-  config = lib.mkIf (config.dotfiles.desktop == "stilra") {
+  config = lib.mkIf host.isStilra {
     # The pinned Stilra profiler still looks up perf in linuxPackages.
     # Remove this overlay once Stilra uses pkgs.perf directly.
     nixpkgs.overlays = [

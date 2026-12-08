@@ -1,4 +1,4 @@
-{ config, pkgs, lib, ... }:
+{ config, pkgs, host, lib, ... }:
 
 {
   networking.hostName = "nixos";
@@ -25,7 +25,7 @@
   # a Wi-Fi card or USB dongle needs it, so without Wi-Fi it never runs.
   # Laptops keep the stock boot-time start.
   systemd.services.wpa_supplicant.wantedBy =
-    lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") (lib.mkForce [ ]);
+    lib.mkIf (!host.isLaptop) (lib.mkForce [ ]);
 
   # D-Bus activated on the first event anyway; no need to start it at boot.
   systemd.services.NetworkManager-dispatcher.wantedBy = lib.mkForce [ ];
