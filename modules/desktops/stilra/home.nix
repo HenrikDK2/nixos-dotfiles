@@ -29,7 +29,7 @@ in
 
   config = lib.mkIf (osConfig.dotfiles.desktop == "stilra") {
     home.packages = [
-      pkgs.btop
+      pkgs.tux-manager
       pkgs.monaspace.static
       # Same Nerd Font fallback as the Konsole module, without the 670 MB superfamily.
       (pkgs.runCommandLocal "monaspace-argon-nf" { } ''
@@ -115,7 +115,7 @@ in
         keybinds."Super+Return" = "terminal";
         keybinds."Mod+Space" = "launcher";
         # Stilra expects the evdev code for Delete (KEY_DELETE = 111).
-        keybinds."Ctrl+Alt+code111" = "spawn ${lib.getExe config.programs.alacritty.package} -e ${lib.getExe pkgs.btop}";
+        keybinds."Ctrl+Alt+code111" = "spawn ${lib.getExe pkgs.tux-manager}";
         panel = {
           enabled = true;
           dock = [ "Alacritty" "firefox" "files" ];
