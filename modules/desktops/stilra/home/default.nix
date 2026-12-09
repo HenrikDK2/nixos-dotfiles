@@ -12,8 +12,5 @@
 
   config = lib.mkIf host.isStilra {
     programs.stilra.enable = true;
-
-    # Record Stilra performance traces from login (dumped with stilra-profile).
-    home.sessionVariables.STILRA_PROFILE = "1";
   };
 }
