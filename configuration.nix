@@ -1,47 +1,20 @@
-{ inputs, importAll, ... }:
+{ importAll, ... }:
 
-let
-  lib = inputs.nixpkgs.lib;
+{
+  imports = importAll ./system ++ [ ./home/profiles/stilra/system.nix ];
 
-  # profile: "stilra", "plasma" or "cosmic", a folder in home/profiles/
-  users.henrik = {
-    profile = "stilra";
+  users.users.henrik = {
+    isNormalUser = true;
     initialPassword = "1234";
-    groups = [ "networkmanager" "wheel" ];
-    git = {
+    extraGroups = [ "networkmanager" "wheel" ];
+  };
+
+  home-manager.users.henrik = {
+    imports = [ ./home ./home/profiles/stilra ];
+
+    programs.git.settings.user = {
       name = "HenrikDK2";
       email = "30632653+HenrikDK2@users.noreply.github.com";
     };
   };
-
-  profiles = lib.unique (lib.mapAttrsToList (_: u: u.profile) users);
-in
-{
-  imports = importAll ./system ++ map (p: ./home/profiles/${p}/system.nix) profiles;
-
-  users.users = lib.mapAttrs
-    (_: u: {
-      isNormalUser = true;
-      initialPassword = u.initialPassword;
-      extraGroups = u.groups;
-    })
-    users;
-
-  home-manager = {
-    useGlobalPkgs = true;
-    useUserPackages = true;
-    backupFileExtension = "backup";
-    extraSpecialArgs = { inherit inputs importAll; };
-
-    users = lib.mapAttrs
-      (_: u: {
-        imports = [ ./home ./home/profiles/${u.profile} ];
-        programs.git.settings.user = u.git;
-      })
-      users;
-  };
-
-  nixpkgs.overlays = [
-    (final: prev: { discord = prev.discord.override { withTTS = false; }; })
-  ];
 }

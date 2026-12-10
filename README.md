@@ -16,20 +16,9 @@ Later changes are applied with `nix-switch`. The system also upgrades itself onc
 
 ## Users and profiles
 
-Users are defined at the top of `configuration.nix`. To add one, copy the `henrik` block under another name:
+A user is two blocks in `configuration.nix`: the account (`users.users.<name>`) and its Home Manager setup (`home-manager.users.<name>`). To add one, copy both and rename. The profile is the folder imported in the Home Manager block, `./home/profiles/stilra`; change it to `plasma` or `cosmic` for another desktop. The `imports` line at the top loads that profile's `system.nix` too, so change it to match. Run `nix-switch` and reboot.
 
-```nix
-users.anna = {
-  profile = "plasma";
-  initialPassword = "1234";
-  groups = [ "networkmanager" ];
-  git = { name = "Anna"; email = "anna@example.com"; };
-};
-```
-
-`profile` is the desktop and home setup: a folder in `home/profiles/` (`stilra`, `plasma` or `cosmic`). Every user also gets `home/default.nix`, which loads all of `home/programs/`. Run `nix-switch` and reboot.
-
-A profile has two files: `system.nix` (NixOS side: login manager, desktop services) and `default.nix` (Home Manager side: settings, autostart apps, cursor). To make a new profile, copy `home/profiles/cosmic/` to `home/profiles/<name>/`, edit both files, and set `profile = "<name>"`. Users with different profiles load every profile's `system.nix`, and two login managers conflict, so keep one desktop per machine.
+A profile is a folder in `home/profiles/` with `system.nix` (NixOS side: login manager, desktop services) and `default.nix` (Home Manager side: settings, autostart apps, cursor). To make a new one, copy `home/profiles/cosmic/`. Every user also gets `home/default.nix`, which loads all of `home/programs/`. Users on different desktops would load two login managers, which conflict, so keep one desktop per machine.
 
 The GPU (AMD, x86-64-v3 Mesa) and hostname are plain values in `system/hardware/gpu.nix` and `system/core/network.nix`.
 
@@ -37,10 +26,10 @@ The GPU (AMD, x86-64-v3 Mesa) and hostname are plain values in `system/hardware/
 
 ```
 flake.nix           inputs and the nixosConfigurations.nixos entry
-configuration.nix   the users, imports system/, sets up Home Manager for each user
+configuration.nix   the users and their profile; imports system/
 lib/import-all.nix  importAll: every module under a folder, so nothing is listed by hand
 system/             machine-wide, imported with importAll
-  core/             boot, nix, locale, users, shell, network, memory, sysctl
+  core/             boot, nix, locale, users, shell, network, memory, sysctl, home-manager
   hardware/         gpu, audio, udev
   services/         GameBoost, automatic updates, scheduled maintenance
   programs/         system-wide programs: gaming (Steam and Proton), nix-session
