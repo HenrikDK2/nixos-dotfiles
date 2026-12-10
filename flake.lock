@@ -198,13 +198,36 @@
         "type": "github"
       }
     },
+    "plasma-manager": {
+      "inputs": {
+        "home-manager": [
+          "home-manager"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1785762349,
+        "narHash": "sha256-jZhZkzAwc7f3exzcTDJWP2WCAchCv0iNC3UF/QsahdQ=",
+        "owner": "nix-community",
+        "repo": "plasma-manager",
+        "rev": "a19a2a029fa180911bd89c554dca1616e10f4c1d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "plasma-manager",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "home-manager": "home-manager",
         "nixos-x86-64-v3-repo": "nixos-x86-64-v3-repo",
         "nixpkgs": "nixpkgs_3",
-        "stilra": "stilra",
-        "plasma-manager": "plasma-manager"
+        "plasma-manager": "plasma-manager",
+        "stilra": "stilra"
       }
     },
     "rust-overlay": {
@@ -281,39 +304,16 @@
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1796927821,
-        "narHash": "sha256-0Jvbhgfwu1PO9HB3eoZAgZcypM9q/tdmUw/Cx9kImfU=",
+        "lastModified": 1796942075,
+        "narHash": "sha256-gKTr6xCvC8oqzvv9S3zcgCGTGKw+3wFcV0ARguxQL/U=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "cfd0ee0bee0b813516fb7ff2423fb830ba46f34d",
+        "rev": "d9299efca9915864027160b8c163852ed490b30d",
         "type": "github"
       },
       "original": {
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "type": "github"
-      }
-    },
-    "plasma-manager": {
-      "inputs": {
-        "home-manager": [
-          "home-manager"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1785762349,
-        "narHash": "sha256-jZhZkzAwc7f3exzcTDJWP2WCAchCv0iNC3UF/QsahdQ=",
-        "owner": "nix-community",
-        "repo": "plasma-manager",
-        "rev": "a19a2a029fa180911bd89c554dca1616e10f4c1d",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nix-community",
-        "repo": "plasma-manager",
         "type": "github"
       }
     }
