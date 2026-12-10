@@ -1,8 +1,13 @@
 { lib }:
 
 let
-  # Returns { system; home; } module lists. A dir with default.nix yields only
-  # that file; files/ and dot dirs are skipped; home/ paths and home.nix are HM.
+  # Collects the modules under `dir`, split by the layer they belong to:
+  #   { system = [ NixOS modules ]; home = [ Home Manager modules ]; }
+  # - A directory with a default.nix contributes only that file; it imports
+  #   its own siblings.
+  # - files/ folders and dot folders hold data, not modules, and are skipped.
+  # - A path with a `home` folder in it, or a file named home.nix, is a Home
+  #   Manager module. Everything else is a NixOS module.
   importModules = root:
     let
       collect = dir: segments:
@@ -35,16 +40,22 @@ let
       home = map (m: m.path) (lib.filter (m: m.home) found);
     };
 
-  # Laptop if a BAT*/CMB* power supply exists. Matched by name: Nix can list
-  # sysfs but not read its files. Peripheral batteries don't match.
+  # A battery under /sys/class/power_supply means a laptop. Nix can list
+  # sysfs but not read its attribute files, so this goes by name (BAT0,
+  # BATT, CMB0, ...); peripherals' batteries (hidpp_battery_0,
+  # ps-controller-battery-*) don't match. The GameBoost scripts' is_laptop
+  # (session.sh) reads each supply's type and scope instead.
   hasBattery = root:
     let dir = "${root}/sys/class/power_supply"; in
     builtins.pathExists dir
     && builtins.any (name: builtins.match "(BAT|CMB).*" name != null)
       (builtins.attrNames (builtins.readDir dir));
 
-  # GPU vendors from kernel drivers with a bound PCI device (Nix can list
-  # sysfs dirs but not read attribute files).
+  # GPU vendors, from the kernel drivers that have a PCI device bound. Nix
+  # can't read sysfs attribute files (readFile stops with "unexpected
+  # end-of-file"), but it can list directories. Only sees drivers that are
+  # loaded, which a stock NixOS kernel does for every GPU (nouveau for
+  # NVIDIA until the proprietary driver is set up).
   gpuDrivers = {
     amd = [ "amdgpu" "radeon" ];
     nvidia = [ "nvidia" "nouveau" ];
@@ -61,31 +72,17 @@ let
       (vendor: builtins.any (driverBound root) gpuDrivers.${vendor})
       (builtins.attrNames gpuDrivers);
 
-  # Needs --impure; pure eval reports a desktop without a GPU.
+  # Checked on the machine being built (builds run with --impure). Pure
+  # evaluation can't read /sys, so it reports a desktop without a GPU.
   isLaptop = !lib.inPureEvalMode && hasBattery "";
   gpu = if lib.inPureEvalMode then [ ] else detectGpu "";
 
-  # The `host` module argument (internal/modules/args.nix).
-  hostFacts = cfg: {
-    inherit (cfg) desktop;
-    isStilra = cfg.desktop == "stilra";
-    isPlasma = cfg.desktop == "plasma";
-    isCosmic = cfg.desktop == "cosmic";
-    isLaptop = cfg.hardware.formFactor == "laptop";
-    gpu = cfg.hardware.gpu;
-    # null: the desktop's default.
-    scale = cfg.display.scale;
-  };
-
-  # Command line of a dotfiles.autostart entry.
-  autostartCommand = host: app:
-    app.exec
-    + lib.optionalString (app.minimizedFlag != null && !host.isStilra) " ${app.minimizedFlag}"
-    + lib.optionalString app.discardOutput " >/dev/null 2>&1";
-
+  # USB IDs of the keyboards and mice set up by name.
   peripherals = import ./peripherals.nix;
 
-  # First candidate dir whose flake.nix equals `flakeNix`, else `fallback`.
+  # The first of `candidates` (directories) that is a checkout of this flake,
+  # i.e. holds the same flake.nix as `flakeNix`, else `fallback`. Another
+  # flake's directory, an empty string or a missing path never matches.
   findCheckout = { flakeNix, candidates, fallback }:
     if lib.inPureEvalMode then fallback
     else
@@ -97,19 +94,5 @@ let
         candidates;
 in
 {
-  # Every module of this repo: modules/ (what the system does) and
-  # internal/modules/ (the plumbing).
-  modules =
-    let
-      public = importModules ../../modules;
-      internal = importModules ../modules;
-    in
-    {
-      system = public.system ++ internal.system;
-      home = public.home ++ internal.home;
-    };
-
-  inherit importModules hasBattery isLaptop gpu hostFacts autostartCommand peripherals findCheckout;
-
-  theme = import ./theme.nix { inherit lib; };
+  inherit importModules hasBattery isLaptop gpu peripherals findCheckout;
 }

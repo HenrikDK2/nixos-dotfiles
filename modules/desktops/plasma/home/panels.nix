@@ -1,6 +1,6 @@
-{ host, lib, ... }:
+{ lib, osConfig, ... }:
 
-lib.mkIf host.isPlasma {
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   programs.plasma.panels = [
     {
       location = "left";
@@ -19,8 +19,9 @@ lib.mkIf host.isPlasma {
 
         "org.kde.plasma.marginsseparator"
 
-        # Generic form: the typed module can't set knownItems, without which
-        # Plasma auto-adds every default applet it hasn't seen yet.
+        # Generic form: the typed systemTray module can't set knownItems, and
+        # without it Plasma auto-adds every default applet it hasn't seen yet
+        # (camera indicator, print manager, ...).
         {
           name = "org.kde.plasma.systemtray";
           config.General = {
@@ -31,7 +32,7 @@ lib.mkIf host.isPlasma {
               "org.kde.plasma.networkmanagement"
               "org.kde.plasma.notifications"
               "org.kde.plasma.volume"
-              "org.kde.plasma.battery" # also power profiles and peripheral batteries
+              "org.kde.plasma.battery" # also the power-profile switcher and peripheral batteries
             ];
 
             knownItems = [

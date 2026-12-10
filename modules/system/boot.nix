@@ -1,54 +1,61 @@
-{ config, flakePkgs, host, lib, ... }:
+
+{ config, pkgs, lib, ... }:
 
 {
-  boot.kernelPackages = flakePkgs.linux-cachyos-latest-lto-x86_64-v3;
+  boot.kernelPackages = pkgs.linux-cachyos-latest-lto-x86_64-v3;
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
   boot.loader.systemd-boot.memtest86.enable = true;
 
-  # Any key stops the countdown.
+  # 5 s by default. The menu still shows, for 1 s; press any key to stop the
+  # countdown.
   boot.loader.timeout = 1;
 
-  # Skips probe-bcache on every block device.
+  # probe-bcache runs for every block device, in the initrd and after.
   boot.bcache.enable = false;
 
-  # Appended after kernelParams, so it overrides quiet's level.
+  # Emitted as loglevel=3 after kernelParams, so it wins over quiet's level.
   boot.consoleLogLevel = 3;
 
+  # Disable kernel watchdogs
   boot.kernelParams = [
-    "debugfs=off"                   # hardening
-    "vsyscall=none"                 # no legacy vsyscall
-    "split_lock_detect=off"         # avoid split-lock penalties
-    "rfkill.default_state=1"        # radios start unblocked
-    "rfkill.master_switch_mode=2"   # restore radio state on unblock
-    # GPU params: hardware/gpu.nix
-    "nowatchdog"                    # no kernel watchdog
-    "nmi_watchdog=0"                # no NMI lockup detector
-    "module_blacklist=iTCO_wdt"     # no Intel TCO watchdog
+    "debugfs=off"                   # Disable mounting of debugfs (kernel debugging filesystem) for security/hardening
+    "vsyscall=none"                 # Disable legacy vsyscall interface; improves security by preventing old syscall mechanisms
+    "split_lock_detect=off"         # Disable split-lock detection (avoids performance penalties or crashes on CPUs supporting this feature)
+    "rfkill.default_state=1"        # Set wireless device killswitch state to enabled by default (allows radios to start enabled)
+    "rfkill.master_switch_mode=2"   # Configure rfkill master switch behavior; mode 2 controls how hardware/software radio blocks interact
+    # amdgpu.msi, nvidia.NVreg_EnableMSI and amdgpu.audio: hardware/gpu.nix
+    "nowatchdog"                    # Disable kernel watchdog timers
+    "nmi_watchdog=0"                # Disable the NMI watchdog (hardware-based kernel lockup detector)
+    "module_blacklist=iTCO_wdt"     # Prevent loading Intel TCO watchdog driver module
 
     # Boot and per-event overhead
-    "quiet"                         # skips ~150 fbcon status lines; remove in boot editor (e) to debug
-    "kfence.sample_interval=0"      # no KFENCE sampling
-    "audit=0"                       # audit unused
-    "cgroup_disable=pressure"       # no per-cgroup PSI on context switch; global /proc/pressure stays
-    "cgroup.memory=nokmem,nosocket" # MemoryHigh counts page cache and anon, not slab
-    "sysctl.vm.mem_profiling=never" # nixpkgs enables alloc profiling (~0.2% RAM); Arch doesn't
+    "quiet"                         # systemd prints only failures instead of ~150 synchronous status lines drawn by fbcon; journalctl -b keeps all. Remove once in the boot menu's editor (e) to debug a boot
+    "kfence.sample_interval=0"      # No KFENCE pool or sampling timer; a no-op if the kernel lacks CONFIG_KFENCE
+    "audit=0"                       # Nothing uses audit; this makes it definitive
+    "cgroup_disable=pressure"       # No per-cgroup PSI updates on every context switch; /proc/pressure stays. systemd-oomd is off, and systemd's MemoryPressureWatch falls back to the global file
+    "cgroup.memory=nokmem,nosocket" # Don't charge slab objects and socket buffers to cgroups; background.slice's MemoryHigh then counts page cache and anonymous memory, not dentries/inodes
+    "sysctl.vm.mem_profiling=never" # nixpkgs builds kernels with memory-allocation profiling on (a tag counter per allocation, page_ext ~0.2% of RAM, slab obj_ext); CachyOS and Arch leave it off. /proc/allocinfo stops reporting
 
-    "preempt=full"                  # full preemption for latency
-    # threadirqs: latency.nix
+    # Gaming latency optimizations
+    "preempt=full"                  # Request full kernel preemption; may improve scheduling responsiveness, with possible throughput overhead
+    # threadirqs: latency.threadIrqs in latency.nix
   ]
 
-  ++ lib.optionals (!host.isLaptop) [
-    "libahci.ignore_sss=1"          # spin up all SATA drives at once
+  # Desktops only: staggered spin-up handling only matters for desktops with
+  # several SATA drives.
+  ++ lib.optionals (config.dotfiles.hardware.formFactor != "laptop") [
+    "libahci.ignore_sss=1"          # Ignore the AHCI staggered spin-up flag, so all SATA drives spin up at once (faster boot)
   ];
 
-  # Hardware watchdogs
+  # Blacklist common Intel and AMD hardware watchdog drivers
   boot.blacklistedKernelModules = [
     "iTCO_wdt"
     "iTCO_vendor_support"
     "sp5100_tco"                    # AMD chipset watchdog
   ];
 
+  # Disable systemd watchdog handling
   systemd.settings.Manager = {
     DefaultTimeoutStopSec = "10s";
 
@@ -57,11 +64,14 @@
     KExecWatchdogSec = "0";
     WatchdogDevice = "";
 
-    # nixpkgs default; runs two BPF programs per packet per cgroup level, unread.
+    # nixpkgs turns it on (mkDefault): two BPF programs per unit, run on every
+    # packet at each cgroup level. Nothing here reads the counters.
     DefaultIPAccounting = false;
   };
 
-  # Both just start an idle shell at boot; re-enabled once they have work.
+  # Both only start a shell at every boot while they have nothing to do: no
+  # powerManagement boot/power-up/power-down commands, no lingering users.
+  # Each comes back by itself once its inputs are set.
   systemd.services.post-boot.enable = lib.mkIf
     (with config.powerManagement; bootCommands == "" && powerUpCommands == "" && powerDownCommands == "")
     false;
@@ -69,9 +79,13 @@
     (lib.all (u: u.linger == null) (lib.attrValues config.users.users))
     false;
 
-  # Desktop performance governor. Not cpuFreqGovernor: its cpupower is rebuilt
-  # locally on every kernel update (no binary cache).
-  systemd.services.cpu-governor = lib.mkIf (!host.isLaptop) {
+  # Desktop CPU performance governor
+  # Keeps the CPU governor in performance mode to reduce frequency ramp-up delays.
+  # Increases power consumption and heat; may reduce thermal boost headroom.
+  # Set by this oneshot instead of powerManagement.cpuFreqGovernor, which
+  # pulls in cpupower: built locally from the patched CachyOS kernel source
+  # at every kernel update, as no binary cache has it.
+  systemd.services.cpu-governor = lib.mkIf (config.dotfiles.hardware.formFactor != "laptop") {
     description = "CPU frequency governor: performance";
     wantedBy = [ "multi-user.target" ];
     after = [ "systemd-modules-load.service" ];

@@ -1,6 +1,6 @@
-{ host, lib, ... }:
+{ lib, osConfig, ... }:
 
-lib.mkIf host.isPlasma {
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   programs.plasma = {
     kwin = {
       effects = {

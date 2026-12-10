@@ -11,7 +11,9 @@
 
       pulse.enable = true;
 
-      # USB webcams use V4L2, not libcamera. Bluetooth monitor follows bluetooth.enable.
+      # No cameras through libcamera (USB webcams use V4L2 and still work), no
+      # ALSA MIDI, and no Bluetooth monitor while Bluetooth is off; turning it
+      # on brings the monitor back.
       wireplumber.extraConfig."90-trim-monitors"."wireplumber.profiles".main = {
         "monitor.libcamera" = "disabled";
         "monitor.alsa-midi" = "disabled";
@@ -20,7 +22,8 @@
         "hardware.bluetooth" = "disabled";
       };
 
-      # The X11 bell is its own Xwayland client; no jackdbus here.
+      # The X11 bell module is an Xwayland client of its own, and there's no
+      # jackdbus to watch for.
       extraConfig.pipewire."90-trim"."context.properties" = {
         "module.x11.bell" = false;
         "module.jackdbus-detect" = false;
@@ -28,8 +31,12 @@
     };
   };
 
-  # Keeps the 4 MiB per-stream buffers in mmap so they're freed on close; glibc's
-  # dynamic threshold would move them to the heap, where they stay allocated.
+  # pipewire-pulse gives every stream a 4 MiB buffer. Once the first is freed,
+  # glibc raises its mmap threshold above 4 MiB, so later buffers come from
+  # the heap, get zeroed in full and stay allocated after their streams close.
+  # A fixed 1 MiB threshold keeps them in mmap, returned on close.
+  # pipewire-pulse starts no other programs, so this reaches nothing else.
+  # (NixOS already writes a drop-in for this unit; this adds one line to it.)
   systemd.user.services.pipewire-pulse.environment.GLIBC_TUNABLES =
     "glibc.malloc.mmap_threshold=1048576";
 

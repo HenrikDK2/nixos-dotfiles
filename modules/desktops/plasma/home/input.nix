@@ -1,7 +1,9 @@
-{ host, lib, helpers, ... }:
+{ lib, osConfig, helpers, ... }:
 
-# Middle-button emulation delays each left/right press up to 50 ms; these mice
-# have a real middle button.
+# middleButtonEmulation: libinput holds back every left or right press for up
+# to 50 ms to see whether the other button follows (a left+right chord would
+# then be a middle click). These mice have a middle button, so it is pinned
+# off rather than left to the default.
 let
   mouse = d: {
     inherit (d) name;
@@ -12,10 +14,10 @@ let
     enable = true;
   };
 
-  # Shared with the udev and USB power rules (internal/lib/peripherals.nix).
+  # IDs from lib/peripherals.nix, shared with the udev and USB power rules.
   inherit (helpers.peripherals) logitechProX2;
 in
-lib.mkIf host.isPlasma {
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   programs.plasma.input.mice = map mouse [
     logitechProX2.wireless
     logitechProX2.receiver

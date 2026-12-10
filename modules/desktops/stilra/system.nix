@@ -1,9 +1,17 @@
-{ config, inputs, host, lib, pkgs, ... }:
+{ config, inputs, lib, pkgs, ... }:
 
 {
   imports = [ inputs.stilra.nixosModules.stilra ];
 
-  config = lib.mkIf host.isStilra {
+  config = lib.mkIf (config.dotfiles.desktop == "stilra") {
+    # The pinned Stilra profiler still looks up perf in linuxPackages.
+    # Remove this overlay once Stilra uses pkgs.perf directly.
+    nixpkgs.overlays = [
+      (final: prev: {
+        linuxPackages = prev.linuxPackages // { inherit (final) perf; };
+      })
+    ];
+
     programs.stilra.enable = true;
     # Let the user manager enforce CPU sets on Paseo and its agent processes.
     systemd.services."user@".serviceConfig.Delegate = "cpu cpuset memory pids";
@@ -14,12 +22,13 @@
       fi
       exec ${pkgs.kdePackages.ksshaskpass}/bin/ksshaskpass "$@"
     ''));
-    # If it fails to start, set false from a text console (Ctrl+Alt+F2) for SDDM.
+    # Stilra's own greetd login screen. If it ever fails to start, log in
+    # on a text console (Ctrl+Alt+F2) and set this to false to return to SDDM.
     services.stilra.greeter.enable = true;
 
     services.displayManager = {
       defaultSession = "stilra";
-      # SDDM fallback when the greetd greeter is off.
+      # Use SDDM to start Stilra if its greetd greeter is disabled.
       sddm = lib.mkIf (!(config.services.stilra.greeter.enable or false)) {
         enable = true;
         wayland.enable = true;

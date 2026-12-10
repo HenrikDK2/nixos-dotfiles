@@ -1,7 +1,7 @@
-{ config, user, lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 {
-  config = lib.mkIf (user.has "development") {
+  config = lib.mkIf (lib.elem "development" config.dotfiles.bundles) {
     home.packages = with pkgs; [
       zed-editor
       nodejs_latest
@@ -11,13 +11,29 @@
       ]))
     ];
 
-    # Merges into Zed's mutable settings.json (ours win; its comments are lost).
-    # Same merge as programs.zed-editor.userSettings, minus its uncached json5.
+    # Zed settings, merged into the mutable settings.json at activation (keys
+    # set here win; other settings set in Zed are kept, but comments and
+    # formatting in settings.json are not). This is the merge that
+    # programs.zed-editor.userSettings does, but that module reads settings.json
+    # with a json5 build that isn't on cache.nixos.org; the cached json5 package
+    # ships the same pyjson5 reader. A settings.json that doesn't parse (say,
+    # mid-edit) is left alone with a warning instead of failing the activation.
     home.activation.zedSettings =
       let
         path = "${config.xdg.configHome}/zed/settings.json";
-        # Prints $1 as JSON: jaq when its output would match pyjson5's, else pyjson5
-        # (~57 ms, 3 runs per activation). Piped, not argv: it may hold tokens.
+        # Prints the file $1 as JSON. pyjson5 starts Python (about 57 ms) and
+        # runs three times per activation, but after the first merge
+        # settings.json is plain JSON, which jaq reads in a few ms. jaq is used
+        # only where the merge then gets exactly what pyjson5 would give it;
+        # everything else goes to pyjson5, so its failures and messages stay.
+        # Left to pyjson5: non-ASCII bytes (jaq turns invalid UTF-8 into
+        # U+FFFD), JSON5, literals jaq accepts or spells differently (01, +1,
+        # NaN; it keeps float spellings like 1.50 or 1e2 where pyjson5 writes
+        # 1.5 and 100.0), nesting past 16 levels (pyjson5 runs out of
+        # recursion at about 44), NUL or VT in strings (written as JSON5
+        # escapes the merge rejects). The content goes to jaq through a pipe,
+        # never its command line: /proc/PID/cmdline is world-readable and
+        # settings.json can hold tokens.
         reader = toString (pkgs.writeShellScript "zed-settings-reader" ''
           fast() {
             local LC_ALL=C s
@@ -66,7 +82,8 @@
               };
               # No per-keystroke edit-prediction requests or AI panel.
               disable_ai = true;
-              # Runs git blame per file and after each edit; still a command.
+              # Inline blame runs git blame per opened file and again after each
+              # edit; it stays available as a command.
               git.inline_blame.enabled = false;
             };
           }}

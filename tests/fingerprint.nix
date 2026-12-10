@@ -1,10 +1,14 @@
-# Order-independent system fingerprint, to check a restructure changes nothing real
-# (toplevel drvPath changes when list options merge in a different order).
+# Order-independent fingerprint of the system, used to check that a
+# restructure changes nothing real. List options (kernelParams, packages, udev
+# rules) merge in module order, so moving files changes the toplevel drvPath
+# even when the result is the same; everything here is sorted or keyed.
 #
-#   nix eval --impure --json --expr 'import ./internal/tests/fingerprint.nix { }' > fp.json
+#   nix eval --impure --json --expr 'import ./tests/fingerprint.nix { }' > fp.json
 #
-# Run from the repo root after `git add` of new files. Hardware is pinned.
-{ flake ? builtins.getFlake (toString ../..)
+# Run from the repository root, after `git add` of new files (the flake only
+# sees tracked files). The container this was written in has no GPU or
+# battery, so the hardware facts are pinned when those options exist.
+{ flake ? builtins.getFlake (toString ./..)
 , modules ? [ ]
 }:
 

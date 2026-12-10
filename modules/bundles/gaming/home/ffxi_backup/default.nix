@@ -1,4 +1,4 @@
-{ config, user, lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   ffxi-backup = pkgs.writeShellApplication {
@@ -16,7 +16,7 @@ let
   };
 in
 {
-  config = lib.mkIf (user.has "gaming") {
+  config = lib.mkIf (lib.elem "gaming" config.dotfiles.bundles) {
     home.packages = [
       ffxi-backup
     ];

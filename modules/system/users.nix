@@ -1,4 +1,7 @@
-# Creates the settings.nix users and their Home Manager config.
+# Creates the users listed in settings.nix, with their Home Manager config.
+# The Home Manager modules themselves (modules/**/home) are shared by every
+# user through home-manager.sharedModules in flake.nix, and switch features
+# on from each user's bundles.
 { config, lib, pkgs, ... }:
 
 let
@@ -17,13 +20,15 @@ in
     (_: u: {
       home.stateVersion = u.homeStateVersion;
 
-      # Generating it slows every evaluation.
+      # `man home-configuration.nix`; generating it slows every evaluation.
       manual.manpages.enable = false;
     })
     users;
 
-  # Activate at boot only if the generation changed: spares the greeter wait and
-  # keeps plasma-manager's run-once stamps from re-applying theme and panels.
+  # Activate at boot only when the generation changed (HM writes this gcroot
+  # last). Home files are persistent symlinks, so a plain reboot needs nothing;
+  # skipping keeps the greeter from waiting, nix-daemon unstarted, and
+  # plasma-manager's run-once stamps, so login doesn't re-apply theme and panels.
   systemd.services = lib.mapAttrs'
     (name: _: lib.nameValuePair "home-manager-${name}" {
       serviceConfig.ExecCondition =

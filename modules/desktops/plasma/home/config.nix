@@ -1,6 +1,6 @@
-{ host, lib, ... }:
+{ lib, osConfig, ... }:
 
-lib.mkIf host.isPlasma {
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
   xdg.dataFile = {
     "kwin/scripts/mastertile".source =
       ./files/kwin/mastertile;
@@ -10,8 +10,10 @@ lib.mkIf host.isPlasma {
   };
 
   programs.plasma.configFile = {
-    # Akonadi runners, file search (Baloo is off, yet baloorunner stays resident
-    # after a search) and app-store results (no AppStream catalog or Discover).
+    # Disable Akonadi-dependent KRunner plugins, the file search (Baloo
+    # indexing is off: it only answers "not supported", but keeps a resident
+    # baloorunner process after the first search) and app-store suggestions
+    # (no AppStream catalog on NixOS, and Discover is not installed).
     krunnerrc.Plugins = {
       "org.kde.events_runnerEnabled" = false;
       kabccontactsEnabled = false;
@@ -19,11 +21,17 @@ lib.mkIf host.isPlasma {
       krunner_appstreamEnabled = false;
     };
 
-    # kded modules with nothing to do here (KF6 still reads kded5rc).
+    # kded modules with nothing to do here (KF6 still reads kded5rc):
+    # - Keyboard LED accent colour (off): starts a root HID helper at login.
+    # - inotify limit survey: reads every fd of every process every 10 min,
+    #   for a "limit low" warning the configured limits never reach.
+    # - Print manager: renews a CUPS subscription every hour, which keeps
+    #   socket-activated cupsd from ever exiting.
+    # freespacenotifier stays; GameBoost unloads it during games.
     kded5rc = {
-      Module-kameleon.autoload = false;                    # keyboard LEDs; starts a root helper
-      Module-inotify.autoload = false;                     # scans every process's fds every 10 min
-      Module-printmanager.autoload = false;                # hourly CUPS renewal keeps cupsd up
+      Module-kameleon.autoload = false;
+      Module-inotify.autoload = false;
+      Module-printmanager.autoload = false;
       Module-appmenu.autoload = false;                     # no global menu widget
       Module-baloosearchmodule.autoload = false;           # Baloo is off
       Module-screenreader.autoload = false;                # Orca is off
@@ -43,7 +51,8 @@ lib.mkIf host.isPlasma {
 
     baloofilerc."Basic Settings"."Indexing-Enabled" = false;
 
-    # Don't record opened files/apps for Recent lists; 2 = remember none.
+    # Don't record opened files and apps (Recent files in the launcher and
+    # Dolphin). 2 = remember no applications.
     kactivitymanagerd-pluginsrc."Plugin-org.kde.ActivityManager.Resources.Scoring"."what-to-remember" = 2;
 
     kdeglobals.KDE.AnimationDurationFactor = 0.5;
@@ -61,7 +70,7 @@ lib.mkIf host.isPlasma {
         DelayFocusInterval = 0;
       };
 
-      # Let XWayland apps listen for mouse buttons.
+      # Allow legacy X11/XWayland applications to listen for mouse buttons.
       Xwayland.XwaylandEavesdropsMouse = true;
     };
   };

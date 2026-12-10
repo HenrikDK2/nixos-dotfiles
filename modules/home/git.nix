@@ -14,7 +14,8 @@ in
         pull.rebase = true;
       }
 
-      # Unset, not empty, when settings.nix gives no identity.
+      # Identity only when settings.nix gives one: a user without it gets no
+      # user.name/email rather than an empty one.
       (lib.mkIf (git.name != null) { user.name = git.name; })
       (lib.mkIf (git.email != null) { user.email = git.email; })
     ];

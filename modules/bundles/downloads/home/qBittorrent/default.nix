@@ -1,7 +1,8 @@
-{ config, pkgs, user, lib, ... }:
+{ config, pkgs, lib, ... }:
 
 let
-  # Repo config has @HOME@ in place of home paths (save path, logs, theme).
+  # The seeded config names paths in the user's home (save path, log folder,
+  # theme file); the repo copy has @HOME@ in their place.
   configSeed = pkgs.runCommand "qBittorrent" { } ''
     cp -r ${./files/.config/qBittorrent} $out
     chmod -R u+w $out
@@ -10,7 +11,7 @@ let
   '';
 in
 {
-  config = lib.mkIf (user.has "downloads") {
+  config = lib.mkIf (lib.elem "downloads" config.dotfiles.bundles) {
     home.packages = [
       pkgs.qbittorrent
     ];

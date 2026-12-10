@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare two fingerprints from internal/tests/fingerprint.nix.
+"""Compare two fingerprints from tests/fingerprint.nix.
 
-    python3 internal/tests/diff.py before.json after.json
+    python3 tests/diff.py before.json after.json
 
 Prints one line per difference; no output means the systems match. The
 toplevel, the per-user environment and Home Manager's fonts/files

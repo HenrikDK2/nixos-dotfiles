@@ -1,12 +1,22 @@
 { config, lib, pkgs, helpers, ... }:
 
-# Input-latency switches, one per change so each can be measured alone (latency.md).
+# Input-latency switches, one per change, so each can be measured on its own
+# and turned off again (docs/latency.md). Everything here applies by itself:
+# nothing is set per game. The experiments start off.
 
 let
   cfg = config.latency;
 
-  # Sets SCHED_FIFO priority $1 on xHCI interrupt threads. A systemd unit, not udev RUN:
-  # udevd's RestrictRealtime=yes refuses SCHED_FIFO. Always exits 0 so ExecStop still runs.
+  # Set the SCHED_FIFO priority (first argument) of the USB host controllers'
+  # interrupt threads. Runs as a systemd unit, not from udev directly:
+  # systemd-udevd's sandbox (RestrictRealtime=yes) refuses SCHED_FIFO to its
+  # RUN programs. Shell builtins only, apart from one chrt per thread.
+  #
+  # Threads are "irq/N-xhci_hcd" with MSI/MSI-X, "irq/N-xhci_hcd:usbM" with a
+  # legacy interrupt (which other devices may share, hence matching on the
+  # name, not N). A thread that exits mid-scan is skipped; any other failure
+  # is logged, but the unit stays active so that stopping it still puts the
+  # threads it did set back at 50.
   xhciIrqPriority = pkgs.writeShellScript "xhci-irq-priority" ''
     prio=$1
     found=0
@@ -30,7 +40,8 @@ let
 
   minTtlPath = "/sys/kernel/mm/lru_gen/min_ttl_ms";
 
-  # One rule per vendor; an empty product list matches all its products.
+  # One rule per vendor; products are matched as alternatives (a|b), and an
+  # empty list matches every product of the vendor.
   usbPowerOn = vendor: products: lib.concatStrings [
     ''ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="${vendor}", ''
     (lib.optionalString (products != [ ])
@@ -233,7 +244,9 @@ in
         message = "latency.xhciIrqPriority needs latency.threadIrqs: without threadirqs there are no interrupt threads to raise.";
       }];
 
-      # try-restart on controller hotplug: a running oneshot ignores another start.
+      # Started at boot; restarted when a controller is bound later
+      # (hotplug), since a running oneshot ignores another start. Stopping it
+      # (option turned off, rollback) puts the threads back at 50.
       systemd.services.xhci-irq-priority = {
         description = "Raise USB (xHCI) interrupt thread priority";
         wantedBy = [ "multi-user.target" ];
@@ -250,7 +263,8 @@ in
       '';
     })
 
-    # A unit, not tmpfiles, so disabling or rolling back restores 0 without a reboot.
+    # A unit rather than a tmpfiles line so that turning the option off, or
+    # rolling back, writes the kernel default (0) again without a reboot.
     (lib.mkIf cfg.mglruMinTtl.enable {
       systemd.services.mglru-min-ttl = {
         description = "MGLRU working-set protection";

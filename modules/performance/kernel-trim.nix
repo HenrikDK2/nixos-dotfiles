@@ -1,8 +1,13 @@
 { config, pkgs, lib, ... }:
 
 {
-  # CachyOS's 511 makes near-empty huge pages unsplittable; 409 lets the shrinker reclaim
-  # them. max_ptes_swap/defrag=0: khugepaged never swaps in from zram or compacts.
+  # The CachyOS kernel runs THP=always with max_ptes_none=511: khugepaged then
+  # collapses 2 MiB regions that are almost empty, and the underused-THP
+  # shrinker never splits a mostly-zero huge page. 409 lets it give those back
+  # under memory pressure. max_ptes_swap=0 keeps khugepaged from decompressing
+  # pages out of zram just to build a huge page. defrag=0 makes khugepaged
+  # build huge pages only from free 2 MiB blocks, without reclaiming into zram
+  # or compacting memory first; it collapses less when memory is fragmented.
   systemd.services.thp-max-ptes =
     let
       d = "/sys/kernel/mm/transparent_hugepage/khugepaged";
@@ -20,7 +25,8 @@
       };
     };
 
-  # Don't load the Bluetooth stack when Bluetooth is off.
+  # Without Bluetooth turned on, nothing needs the stack loaded for an
+  # onboard or USB adapter.
   boot.blacklistedKernelModules =
     lib.optionals (!config.hardware.bluetooth.enable) [ "btusb" "bluetooth" ];
 }

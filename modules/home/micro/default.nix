@@ -4,7 +4,7 @@
   home.packages = [ pkgs.micro ];
 
   xdg.configFile."micro" = {
-    source = ./files/micro;
+    source = ./.config/micro;
     recursive = true;
   };
 }

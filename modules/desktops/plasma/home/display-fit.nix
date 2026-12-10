@@ -1,7 +1,7 @@
-{ config, host, theme, lib, pkgs, ... }:
+{ config, lib, osConfig, pkgs, ... }:
 
 let
-  scale = host.scale;
+  scale = osConfig.dotfiles.display.scale;
   state = "${config.xdg.stateHome}/display-fit/xwayland-scale";
 
   display-fit = pkgs.writeShellApplication {
@@ -16,7 +16,7 @@ let
       kdePackages.libkscreen
     ];
     runtimeEnv = {
-      WALLPAPERS = "${theme.wallpapers}";
+      WALLPAPERS = "${../../common/files/Wallpapers}";
       CACHE = "${config.xdg.cacheHome}/wallpapers";
       LINK = "${config.xdg.dataHome}/wallpapers/slideshow";
       SCALE = if scale == null then "" else lib.strings.floatToString scale;
@@ -25,9 +25,10 @@ let
     text = builtins.readFile ./display-fit.sh;
   };
 in
-lib.mkIf host.isPlasma {
-  # Monitors are only known at login: run after KWin (kscreen-doctor needs it)
-  # and before plasmashell loads the wallpaper.
+lib.mkIf (osConfig.dotfiles.desktop == "plasma") {
+  # Monitor resolution is only known at login, so the wallpaper crop and the
+  # scale happen then: after KWin is up (kscreen-doctor needs it) and before
+  # plasmashell loads the wallpaper.
   systemd.user.services.display-fit = {
     Unit = {
       Description = "Fit scale and wallpapers to the connected monitors";
@@ -39,12 +40,13 @@ lib.mkIf host.isPlasma {
       ExecStart = lib.getExe display-fit;
       Slice = "session.slice";
     };
-    # Pulls in KWin and plasmashell.
+    # The Wayland session target; it pulls in KWin and plasmashell.
     Install.WantedBy = [ "plasma-workspace-wayland.target" ];
   };
 
-  # plasma-manager empties kdeglobals each switch; restore the XWayland scale
-  # (settings.nix's, else the last login's).
+  # plasma-manager empties kdeglobals at every switch, which would leave
+  # XWayland apps unscaled until the next login: write back the fixed scale
+  # from settings.nix, else the one the last login worked out.
   home.activation.display-fit-xwayland-scale =
     let
       kwrite = v: ''

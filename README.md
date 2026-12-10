@@ -44,7 +44,7 @@ The new generation is used from the next reboot. Later changes are applied with 
   - `groups`: extra groups (`wheel` for sudo, `networkmanager` to change networks).
   - `git`: `user.name` and `user.email` for git.
   - `bundles`: which apps this user gets, from the table below. A bundle's system side (such as 32-bit graphics for gaming) is turned on when any user has it.
-- **`display.scale`**: one fixed scale for every monitor in Stilra or Plasma. Stilra defaults to 1.15 and Plasma scales automatically.
+- **`display.scale`**: one fixed scale for every monitor in Stilra or Plasma. Stilra defaults to 1.0 and Plasma scales automatically.
 
 Every user gets Firefox, git, micro, fastfetch and the fish shell, plus GameBoost, the performance tuning and the automatic maintenance, which are always on.
 
@@ -99,68 +99,47 @@ The account is created with that password, and gets the shared Home Manager setu
 
 ```
 settings.nix            the one file to edit
-flake.nix               inputs, and the system built from settings.nix and modules/
-modules/                what the system does
+flake.nix               nixosConfigurations.nixos, from settings.nix and modules/
+lib/                    module discovery and hardware detection
+modules/
   options.nix           every dotfiles.* option settings.nix can set
-  system/               boot, audio, networking, Nix, accounts, shell, nix-session
-  services/             GameBoost, automatic updates, scheduled maintenance
-  performance/          latency, kernel and sysctl tuning, swap (with latency.md)
-  hardware/             GPU configuration, peripheral udev rules
-  desktops/common/      shared desktop services, fonts, printing, cursor;
-                        files/ holds theme.nix (terminal palette) and the wallpapers
-  desktops/plasma/      KDE Plasma, configured with plasma-manager
+  system/               boot, audio, networking, Nix, accounts, and login shell
+  system/tools/         system-wide tools, including nix-session
+  services/             GameBoost, automatic updates, and scheduled maintenance
+  performance/          latency, kernel and sysctl tuning, swap
+  hardware/             GPU detection and configuration, peripheral udev rules
+  desktops/common/      shared desktop services, fonts, printing, autostart, cursor
+  desktops/common/files/ shared wallpaper assets for Plasma and Stilra
+  desktops/plasma/      KDE Plasma, configured with plasma-manager; display fit at login
   desktops/cosmic/      COSMIC
-  desktops/stilra/      Stilra compositor, greeter, and per-user settings by topic
+  desktops/stilra/      Stilra compositor, greeter, and session settings
   bundles/<bundle>/     optional app bundles: home/ is per user, system.nix is system-wide
   home/                 Home Manager options and what every user gets
-internal/               plumbing; not needed to change a setting
-  modules/              module arguments, Home Manager wiring, autostart conversion,
-                        the x86-64-v3 cache, the one remaining overlay
-  packages/             every package that isn't plain nixpkgs (the `flakePkgs` argument)
-  lib/                  module discovery, hardware detection, theme converters
-  tests/                fingerprint.nix, diff.py and matrix.nix
+tests/                  fingerprint.nix, diff.py and matrix.nix
+docs/                   latency.md (input/display latency), resource-plan.md
 ```
 
-Desktop and bundle modules are meant to read as settings. Code that converts settings into what an upstream tool expects goes in `internal/modules/` or `internal/lib/`, and packages that aren't plain nixpkgs go in `internal/packages/`. Modules take a few extra arguments for that:
-
-- `host`: `host.isStilra`, `host.isPlasma`, `host.isCosmic`, `host.isLaptop`, `host.gpu`, `host.scale`
-- `user` (Home Manager): `user.has "gaming"` for the user's bundles
-- `flakePkgs`: packages from this repo or another flake (`pkgs` is always nixpkgs)
-- `theme`: the terminal palette and wallpapers
-
-An app started at login is declared next to its package, with where it opens on Stilra:
-
-```nix
-dotfiles.autostart.steam = {
-  name = "Steam";
-  exec = "${pkgs.steam}/bin/steam";
-  minimizedFlag = "-silent";          # Plasma and COSMIC: start in the tray
-  workspace = 2;                      # Stilra: open on workspace 2, tile 3
-  tileSlot = 3;
-};
-```
-
-The flake discovers the modules under `modules/` and `internal/modules/` recursively. Conditional modules use the `dotfiles.*` options to decide when to apply. A path with a `home` folder in it (or a file named `home.nix`) is a Home Manager module shared by every user. Other discovered modules are NixOS modules. A folder with a `default.nix` contributes that entry point, which can import its siblings. Discovery skips `files/` folders, which hold data, and hidden directories.
+The flake discovers modules recursively. Conditional modules use the `dotfiles.*` options to decide when to apply. A path with a `home` folder in it (or a file named `home.nix`) is a Home Manager module shared by every user. Other discovered modules are NixOS modules. A folder with a `default.nix` contributes that entry point, which can import its siblings. Discovery skips `files/` and hidden directories.
 
 GameBoost runs as a system service independently of the optional gaming bundle.
 
 ## Testing a change
 
-`internal/tests/fingerprint.nix` evaluates the system into an order-independent summary (kernel, packages, units, `/etc`, users, each user's Home Manager setup), and `internal/tests/diff.py` compares two of them. Run both from the repository root, and `git add` new files first (the flake only sees tracked files):
+`tests/fingerprint.nix` evaluates the system into an order-independent summary (kernel, packages, units, `/etc`, users, each user's Home Manager setup), and `tests/diff.py` compares two of them. Run both from the repository root, and `git add` new files first (the flake only sees tracked files):
 
 ```bash
-nix eval --impure --json --expr 'import ./internal/tests/fingerprint.nix { }' > /tmp/before.json
+nix eval --impure --json --expr 'import ./tests/fingerprint.nix { }' > /tmp/before.json
 # ...make the change, git add -A...
-nix eval --impure --json --expr 'import ./internal/tests/fingerprint.nix { }' > /tmp/after.json
-python3 internal/tests/diff.py /tmp/before.json /tmp/after.json
+nix eval --impure --json --expr 'import ./tests/fingerprint.nix { }' > /tmp/after.json
+python3 tests/diff.py /tmp/before.json /tmp/after.json
 ```
 
 No output means nothing changed. A changed `/toplevel`, `/etc/profiles/per-user/*` or `/home/*/files` on its own comes from package order and is fine when the sorted package lists match. The GPU and form factor are pinned (AMD desktop), so the result is the same on any machine.
 
-`internal/tests/matrix.nix` evaluates the configuration under other settings (Plasma, COSMIC, Stilra, a user without bundles, a second user, laptop with NVIDIA, Plasma laptop, older NVIDIA, Intel, no GPU, a misspelt bundle, flake location) and lists, per case, the checks that failed:
+`tests/matrix.nix` evaluates the configuration under other settings (Plasma, COSMIC, Stilra, a user without bundles, a second user, laptop with NVIDIA, older NVIDIA, Intel, no GPU, a misspelt bundle, flake location) and lists, per case, the checks that failed:
 
 ```bash
-nix eval --impure --json --expr 'import ./internal/tests/matrix.nix { }'
+nix eval --impure --json --expr 'import ./tests/matrix.nix { }'
 ```
 
 ## Temporary apps (nix-session)

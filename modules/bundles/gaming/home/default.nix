@@ -1,16 +1,16 @@
-{ config, flakePkgs, user, lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 {
   imports = [
     ./steam.nix
     ./faugus.nix
-    ./ffxi-backup
+    ./ffxi_backup
   ];
 
-  config = lib.mkIf (user.has "gaming") {
+  config = lib.mkIf (lib.elem "gaming" config.dotfiles.bundles) {
     home.packages = with pkgs; [
       gamescope
-      flakePkgs.proton-cachyos-x86_64-v3
+      proton-cachyos-x86_64-v3
       protontricks
       protonplus
 

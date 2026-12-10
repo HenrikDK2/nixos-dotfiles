@@ -1,7 +1,7 @@
-{ config, user, lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 {
-  config = lib.mkIf (user.has "gaming") {
+  config = lib.mkIf (lib.elem "gaming" config.dotfiles.bundles) {
     home.packages = [ pkgs.faugus-launcher ];
 
     home.activation.setFaugusDefaultRunner =

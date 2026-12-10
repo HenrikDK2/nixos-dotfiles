@@ -1,17 +1,17 @@
-{ flakePkgs, user, lib, ... }:
+{ config, lib, osConfig, pkgs, ... }:
 
 {
   imports = [ ./thunderbird.nix ];
 
-  config = lib.mkIf (user.has "communication") {
-    home.packages = [ flakePkgs.discord ];
+  config = lib.mkIf (lib.elem "communication" config.dotfiles.bundles) {
+    home.packages = with pkgs; [
+      discord
+    ];
 
     dotfiles.autostart.discord = {
       name = "Discord";
-      exec = "${flakePkgs.discord}/bin/discord";
-      minimizedFlag = "--start-minimized";
-      workspace = 2;
-      tileSlot = 2;
+      exec = "${pkgs.discord}/bin/discord"
+        + lib.optionalString (osConfig.dotfiles.desktop != "stilra") " --start-minimized";
     };
   };
 }

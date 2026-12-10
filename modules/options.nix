@@ -1,5 +1,9 @@
-# All dotfiles.* options; typos in settings.nix become eval errors.
-# Internal options are detected; set them in settings.nix only to override.
+# Every dotfiles.* option. settings.nix sets the public ones as plain data
+# (flake.nix: `{ dotfiles = import ./settings.nix; }`), so a misspelt key or
+# bundle name is an evaluation error instead of being ignored.
+#
+# The internal options are detected or derived. They are not meant for
+# settings.nix, but can be pinned there if detection is ever wrong.
 { config, lib, helpers, ... }:
 
 let
@@ -79,7 +83,7 @@ in
       default = null;
       example = 1.25;
       description = ''
-        Display scale for every monitor. Stilra defaults to 1.15. Plasma's
+        Display scale for every monitor. Stilra defaults to 1.0. Plasma's
         default is worked out at login from each monitor's native pixel count,
         linearly, never below 1.0 and rounded to the nearest 0.05.
         2560x1440 (3.7 MP) and smaller is 1.0,
@@ -134,8 +138,11 @@ in
 
     flakeDir = mkOption {
       type = types.str;
-      # First checkout found: $PWD, the running system's flakeDir, ~/nixos of
-      # the sudo user, then of each user.
+      # The first that is a checkout of this flake (same flake.nix): the
+      # directory the rebuild runs from; the running system's flakeDir
+      # (/etc/dotfiles/flake-dir), so a rebuild from anywhere keeps it; ~/nixos
+      # (the README clone path) of the sudo user, then of each user. Another
+      # flake's directory never matches.
       default =
         let
           previous = "/etc/dotfiles/flake-dir";
