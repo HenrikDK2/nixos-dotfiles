@@ -15,7 +15,7 @@ let
       kdePackages.libkscreen
     ];
     runtimeEnv = {
-      WALLPAPERS = "${../../assets/wallpapers}";
+      WALLPAPERS = "${../../../assets/wallpapers}";
       CACHE = "${config.xdg.cacheHome}/wallpapers";
       LINK = "${config.xdg.dataHome}/wallpapers/slideshow";
       SCALE = "";

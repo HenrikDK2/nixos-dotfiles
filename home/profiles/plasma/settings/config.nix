@@ -3,10 +3,10 @@
 {
   xdg.dataFile = {
     "kwin/scripts/mastertile".source =
-      ./kwin-scripts/mastertile;
+      ../kwin-scripts/mastertile;
 
     "kwin/effects/mastertile_effect".source =
-      ./kwin-scripts/mastertile-effect;
+      ../kwin-scripts/mastertile-effect;
   };
 
   programs.plasma.configFile = {

@@ -1,19 +1,7 @@
-{ pkgs, inputs, ... }:
+{ pkgs, inputs, importAll, ... }:
 
 {
-  imports = [
-    inputs.plasma-manager.homeModules.plasma-manager
-    ./workspace.nix
-    ./display-fit.nix
-    ./panels.nix
-    ./input.nix
-    ./kwin.nix
-    ./shortcuts.nix
-    ./config.nix
-    ./konsole.nix
-    ./lookapp.nix
-    ../xdg-autostart.nix
-  ];
+  imports = [ inputs.plasma-manager.homeModules.plasma-manager ../xdg-autostart.nix ] ++ importAll ./settings;
 
   home.pointerCursor = {
     name = "Adwaita";
