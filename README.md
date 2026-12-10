@@ -48,23 +48,9 @@ home/               everything for the user
   programs/         one entry per program: firefox, git, steam, thunderbird, ...
   profiles/         stilra/, plasma/, cosmic/
   assets/           wallpapers
-tests/              fingerprint.nix, diff.py, gameboost-vm.nix
 ```
 
 `importAll` takes a folder's `.nix` files, and for a subfolder with a `default.nix` only that file, which imports the folder's own extras. `files/` and dot folders are skipped.
-
-## Testing a change
-
-`tests/fingerprint.nix` evaluates the system into an order-independent summary, and `tests/diff.py` compares two of them. Run from the repository root, and `git add` new files first:
-
-```bash
-nix eval --impure --json --expr 'import ./tests/fingerprint.nix { }' > /tmp/before.json
-# ...make the change, git add -A...
-nix eval --impure --json --expr 'import ./tests/fingerprint.nix { }' > /tmp/after.json
-python3 tests/diff.py /tmp/before.json /tmp/after.json
-```
-
-No output means nothing changed.
 
 ## Temporary apps (nix-session)
 

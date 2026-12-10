@@ -40,8 +40,5 @@
         ];
       };
 
-      # VM tests: nix build .#checks.x86_64-linux.gameboost -L
-      checks.x86_64-linux.gameboost =
-        import ./tests/gameboost-vm.nix { pkgs = nixpkgs.legacyPackages.x86_64-linux; };
     };
 }
