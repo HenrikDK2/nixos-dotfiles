@@ -1,13 +1,5 @@
-# Order-independent fingerprint of the system, used to check that a
-# restructure changes nothing real. List options (kernelParams, packages, udev
-# rules) merge in module order, so moving files changes the toplevel drvPath
-# even when the result is the same; everything here is sorted or keyed.
-#
+# Order-independent summary of the system; compare two with tests/diff.py to see what a change really does.
 #   nix eval --impure --json --expr 'import ./tests/fingerprint.nix { }' > fp.json
-#
-# Run from the repository root, after `git add` of new files (the flake only
-# sees tracked files). The container this was written in has no GPU or
-# battery, so the hardware facts are pinned when those options exist.
 { flake ? builtins.getFlake (toString ./..)
 , modules ? [ ]
 }:
@@ -16,13 +8,7 @@ let
   base = flake.nixosConfigurations.nixos;
   lib = base.pkgs.lib;
 
-  pin = lib.optional (base.options ? dotfiles) {
-    dotfiles.hardware.gpu = lib.mkForce [ "amd" ];
-    dotfiles.hardware.formFactor = lib.mkForce "desktop";
-  };
-
-  sys = if pin == [ ] && modules == [ ] then base
-    else base.extendModules { modules = pin ++ modules; };
+  sys = if modules == [ ] then base else base.extendModules { inherit modules; };
   cfg = sys.config;
 
   drv = p: p.drvPath or (toString p);

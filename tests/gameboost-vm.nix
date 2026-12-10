@@ -51,17 +51,15 @@ pkgs.testers.runNixOSTest {
   nodes.machine = { lib, ... }: {
     imports = [ ../modules/services/gameboost ];
 
-    options = {
-      dotfiles.desktop = lib.mkOption { type = lib.types.str; default = "none"; };
-      latency.gamePmQos = {
-        enable = lib.mkOption { type = lib.types.bool; default = false; };
-        maxLatencyUs = lib.mkOption { type = lib.types.int; default = 0; };
-      };
-    };
-
     config = {
       # gameboost.service is wanted by graphical.target, as on the desktop.
       systemd.defaultUnit = "graphical.target";
+
+      systemd.services.gameboost.environment = {
+        GAMEBOOST_DESKTOP = lib.mkForce "none";
+        GAMEBOOST_PMQOS = lib.mkForce "0";
+      };
+      systemd.services.gameboost-pmqos.enable = lib.mkForce false;
 
       users.users.alice = { isNormalUser = true; uid = 1000; linger = true; };
 
