@@ -1,4 +1,4 @@
-{ lib, pkgs, ... }:
+{ lib, pkgs, config, ... }:
 
 let
   rebuildSycocaIfChanged = ''
@@ -15,7 +15,7 @@ let
     fi
   '';
 in
-{
+lib.mkIf (lib.elem "plasma" config.profiles) {
   systemd.services.gameboost.environment.GAMEBOOST_DESKTOP = "plasma";
 
   system.userActivationScripts.rebuildSycoca = lib.mkForce rebuildSycocaIfChanged;

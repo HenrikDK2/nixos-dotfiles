@@ -1,6 +1,6 @@
-{ lib, ... }:
+{ lib, config, ... }:
 
-{
+lib.mkIf (lib.elem "cosmic" config.profiles) {
   systemd.services.gameboost.environment.GAMEBOOST_DESKTOP = "cosmic";
 
   services.desktopManager.cosmic.enable = true;

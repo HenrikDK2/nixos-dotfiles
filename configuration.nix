@@ -1,18 +1,13 @@
 { importAll, ... }:
 
 {
-  imports = importAll ./system ++ [ ./home/profiles/stilra/system.nix ];
+  imports = importAll ./system;
 
-  users.users.henrik = {
-    isNormalUser = true;
+  accounts.henrik = {
+    profile = "stilra";
     initialPassword = "1234";
-    extraGroups = [ "networkmanager" "wheel" ];
-  };
-
-  home-manager.users.henrik = {
-    imports = [ ./home ./home/profiles/stilra ];
-
-    programs.git.settings.user = {
+    groups = [ "networkmanager" "wheel" ];
+    git = {
       name = "HenrikDK2";
       email = "30632653+HenrikDK2@users.noreply.github.com";
     };
