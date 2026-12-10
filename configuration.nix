@@ -1,29 +1,34 @@
-{ inputs, pkgs, ... }:
+{ inputs, ... }:
 
+let
+  # "stilra", "plasma" or "cosmic": home/profiles/<name>/
+  profile = "stilra";
+in
 {
   imports = [
-    ./modules/audio.nix
-    ./modules/boot.nix
-    ./modules/desktop.nix
-    ./modules/gaming.nix
-    ./modules/gpu.nix
-    ./modules/locale.nix
-    ./modules/network.nix
-    ./modules/nix.nix
-    ./modules/nix-session
-    ./modules/shell.nix
-    ./modules/stilra.nix
-    ./modules/udev.nix
-    ./modules/users.nix
+    ./system/audio.nix
+    ./system/boot.nix
+    ./system/gaming.nix
+    ./system/gpu.nix
+    ./system/graphical.nix
+    ./system/locale.nix
+    ./system/network.nix
+    ./system/nix.nix
+    ./system/nix-session
+    ./system/shell.nix
+    ./system/udev.nix
+    ./system/users.nix
 
-    ./modules/performance/kernel-trim.nix
-    ./modules/performance/latency.nix
-    ./modules/performance/swap.nix
-    ./modules/performance/system-tuning.nix
+    ./system/performance/kernel-trim.nix
+    ./system/performance/latency.nix
+    ./system/performance/swap.nix
+    ./system/performance/system-tuning.nix
 
-    ./modules/services/auto-update
-    ./modules/services/gameboost
-    ./modules/services/maintenance.nix
+    ./services/auto-update
+    ./services/gameboost
+    ./services/maintenance.nix
+
+    ./home/profiles/${profile}/system.nix
   ];
 
   nixpkgs.overlays = [
@@ -35,6 +40,6 @@
     useUserPackages = true;
     backupFileExtension = "backup";
     extraSpecialArgs = { inherit inputs; };
-    users.henrik = import ./home;
+    users.henrik.imports = [ ./home ./home/profiles/${profile} ];
   };
 }

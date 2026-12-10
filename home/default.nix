@@ -2,22 +2,25 @@
 
 {
   imports = [
-    ./cursor.nix
-    ./development.nix
-    ./discord.nix
-    ./fastfetch
-    ./firefox.nix
-    ./gaming
-    ./git.nix
-    ./media
-    ./micro
-    ./packages.nix
-    ./qbittorrent
-    ./stilra.nix
-    ./systemd.nix
-    ./thunderbird.nix
+    ./programs/cursor.nix
+    ./programs/development.nix
+    ./programs/discord.nix
+    ./programs/fastfetch
+    ./programs/firefox.nix
+    ./programs/gaming
+    ./programs/git.nix
+    ./programs/media
+    ./programs/micro
+    ./programs/qbittorrent
+    ./programs/thunderbird.nix
+    ./programs/utilities.nix
   ];
 
   home.stateVersion = "26.05";
   manual.manpages.enable = false;
+
+  systemd.user.settings.Manager.DefaultTimeoutStopSec = "10s";
+
+  xdg.configFile."autostart/xdg-user-dirs.desktop".text =
+    "[Desktop Entry]\nType=Application\nName=User folders update\nHidden=true\n";
 }

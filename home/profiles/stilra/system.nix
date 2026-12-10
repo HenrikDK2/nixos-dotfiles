@@ -3,12 +3,13 @@
 {
   imports = [ inputs.stilra.nixosModules.stilra ];
 
-  # stilra-profile looks perf up in linuxPackages.
   nixpkgs.overlays = [
     (final: prev: {
       linuxPackages = prev.linuxPackages // { inherit (final) perf; };
     })
   ];
+
+  systemd.services.gameboost.environment.GAMEBOOST_DESKTOP = "stilra";
 
   programs.stilra.enable = true;
   services.stilra.greeter.enable = true;

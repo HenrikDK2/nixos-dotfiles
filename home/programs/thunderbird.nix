@@ -32,7 +32,6 @@
         };
       };
 
-      ExtensionSettings."farahats9@yahoo.com".installation_mode = "blocked";
     };
   };
 }

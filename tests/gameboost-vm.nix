@@ -49,7 +49,7 @@ pkgs.testers.runNixOSTest {
   name = "gameboost";
 
   nodes.machine = { lib, ... }: {
-    imports = [ ../modules/services/gameboost ];
+    imports = [ ../services/gameboost ];
 
     config = {
       # gameboost.service is wanted by graphical.target, as on the desktop.

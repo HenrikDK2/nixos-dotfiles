@@ -4,7 +4,7 @@
   imports = [
     ./steam.nix
     ./faugus.nix
-    ./ffxi_backup
+    ./ffxi-backup
   ];
 
   home.packages = with pkgs; [

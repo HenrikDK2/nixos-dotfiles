@@ -253,7 +253,6 @@ in
     ];
 
     environment.GAMEBOOST_PMQOS = "1";
-    environment.GAMEBOOST_DESKTOP = "stilra";
     environment.LC_ALL = "C";
 
     serviceConfig = {

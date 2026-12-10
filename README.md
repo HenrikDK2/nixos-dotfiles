@@ -14,23 +14,33 @@ reboot
 
 Later changes are applied with `nix-switch`. The system also upgrades itself once a day, never while a game is running.
 
-The user (`henrik`), git identity, GPU (AMD, x86-64-v3 Mesa) and hostname are plain values in `modules/users.nix`, `home/git.nix` and `modules/gpu.nix`. Change them there.
+The user (`henrik`), git identity, GPU (AMD, x86-64-v3 Mesa) and hostname are plain values in `system/users.nix`, `home/programs/git.nix` and `system/gpu.nix`. Change them there.
+
+## Desktop profiles
+
+`profile` at the top of `configuration.nix` picks the desktop: `"stilra"`, `"plasma"` or `"cosmic"`. Run `nix-switch` and reboot. Each profile is one folder in `home/profiles/` with everything that belongs to it:
+
+- `system.nix`: the NixOS side (login manager, desktop services, GameBoost's desktop hook)
+- `default.nix`: the Home Manager side (settings, autostart apps, cursor, terminal)
+
+Plasma is the most tuned, COSMIC is a working base. Plasma and COSMIC share `home/profiles/xdg-autostart.nix`.
 
 ## Layout
 
 ```
 flake.nix           inputs and the nixosConfigurations.nixos entry
-configuration.nix   imports every module in modules/, sets up Home Manager
-modules/            NixOS: boot, audio, network, gpu, desktop, stilra, users, ...
+configuration.nix   the profile choice, and imports of everything below
+system/             NixOS components: boot, audio, network, gpu, udev, users, shell, nix, ...
   performance/      sysctl, swap, kernel and latency tuning
-  services/         GameBoost, automatic updates, scheduled maintenance
-home/               Home Manager for henrik: stilra.nix, firefox, git, gaming/, media/, ...
-wallpapers/         the Stilra wallpaper folder
+services/           systemd services: GameBoost, automatic updates, scheduled maintenance
+home/               everything for the user
+  default.nix       what every profile gets
+  programs/         one entry per program: firefox, git, steam, thunderbird, ...
+  profiles/         stilra/, plasma/, cosmic/
+  assets/           wallpapers
 docs/               notes on latency, resources and GameBoost
 tests/              fingerprint.nix, diff.py, gameboost-vm.nix
 ```
-
-KDE Plasma and COSMIC are no longer part of this config; they are in the git history before the "Simplify" commit.
 
 ## Testing a change
 

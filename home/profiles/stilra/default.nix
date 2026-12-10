@@ -14,6 +14,13 @@ in
 {
   imports = [ inputs.stilra.homeManagerModules.stilra ];
 
+  home.pointerCursor = {
+    name = "Sunity-cursors";
+    package = inputs.stilra.packages.${pkgs.stdenv.hostPlatform.system}.sunity-cursors;
+  };
+
+  programs.thunderbird.policies.ExtensionSettings."farahats9@yahoo.com".installation_mode = "blocked";
+
   home.packages = [
     pkgs.tux-manager
     pkgs.monaspace.static
@@ -103,7 +110,7 @@ in
       };
 
       wallpaper = {
-        path = "${../wallpapers}";
+        path = "${../../assets/wallpapers}";
         mode = "fill";
         color = "#1e1e2e";
         interval = "20m";

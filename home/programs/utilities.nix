@@ -1,10 +1,6 @@
 { pkgs, ... }:
 
 {
-  xdg.autostart.enable = true;
-  xdg.configFile."autostart/xdg-user-dirs.desktop".text =
-    "[Desktop Entry]\nType=Application\nName=User folders update\nHidden=true\n";
-
   home.packages = with pkgs; [
     wl-clipboard
     p7zip
