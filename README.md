@@ -14,27 +14,39 @@ reboot
 
 Later changes are applied with `nix-switch`. The system also upgrades itself once a day, never while a game is running.
 
-The user (`henrik`), git identity, GPU (AMD, x86-64-v3 Mesa) and hostname are plain values in `system/core/users.nix`, `home/programs/git.nix` and `system/hardware/gpu.nix`. Change them there.
+## Users and profiles
 
-## Desktop profiles
+Users are defined at the top of `configuration.nix`. To add one, copy the `henrik` block under another name:
 
-`profile` at the top of `configuration.nix` picks the desktop: `"stilra"`, `"plasma"` or `"cosmic"`. Run `nix-switch` and reboot. A profile is one folder in `home/profiles/` with everything that belongs to it: `system.nix` (NixOS side: login manager, desktop services) and `default.nix` (Home Manager side: settings, autostart apps, cursor). Plasma is the most tuned, COSMIC is a working base. Plasma and COSMIC share `home/profiles/xdg-autostart.nix`.
+```nix
+users.anna = {
+  profile = "plasma";
+  initialPassword = "1234";
+  groups = [ "networkmanager" ];
+  git = { name = "Anna"; email = "anna@example.com"; };
+};
+```
+
+`profile` is the desktop and home setup: a folder in `home/profiles/` (`stilra`, `plasma` or `cosmic`). Every user also gets `home/default.nix`, which loads all of `home/programs/`. Run `nix-switch` and reboot.
+
+A profile has two files: `system.nix` (NixOS side: login manager, desktop services) and `default.nix` (Home Manager side: settings, autostart apps, cursor). To make a new profile, copy `home/profiles/cosmic/` to `home/profiles/<name>/`, edit both files, and set `profile = "<name>"`. Users with different profiles load every profile's `system.nix`, and two login managers conflict, so keep one desktop per machine.
+
+The GPU (AMD, x86-64-v3 Mesa) and hostname are plain values in `system/hardware/gpu.nix` and `system/core/network.nix`.
 
 ## Layout
 
 ```
 flake.nix           inputs and the nixosConfigurations.nixos entry
-configuration.nix   the profile choice, imports system/, sets up Home Manager for the user
-import-all.nix      importAll: every module under a folder, so nothing is listed by hand
+configuration.nix   the users, imports system/, sets up Home Manager for each user
+lib/import-all.nix  importAll: every module under a folder, so nothing is listed by hand
 system/             machine-wide, imported with importAll
-  core/             boot, nix, locale, users, shell, network
+  core/             boot, nix, locale, users, shell, network, memory, sysctl
   hardware/         gpu, audio, udev
-  performance/      sysctl, swap, kernel and latency tuning
   services/         GameBoost, automatic updates, scheduled maintenance
   programs/         system-wide programs: gaming (Steam and Proton), nix-session
   desktop.nix       what every desktop profile gets
 home/               everything for the user
-  default.nix       what every profile gets; imports programs/ with importAll
+  default.nix       what every user gets; imports programs/ with importAll
   programs/         one entry per program: firefox, git, steam, thunderbird, ...
   profiles/         stilra/, plasma/, cosmic/
   assets/           wallpapers

@@ -27,7 +27,7 @@
 
   outputs = inputs@{ nixpkgs, nixos-x86-64-v3-repo, home-manager, ... }:
     let
-      importAll = import ./import-all.nix nixpkgs.lib;
+      importAll = import ./lib/import-all.nix nixpkgs.lib;
     in
     {
       nixosConfigurations.nixos = nixpkgs.lib.nixosSystem {

@@ -35,6 +35,8 @@
   ];
 
   boot.blacklistedKernelModules = [
+    "btusb"
+    "bluetooth"
     "iTCO_wdt"
     "iTCO_vendor_support"
     "sp5100_tco"
