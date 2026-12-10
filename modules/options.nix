@@ -83,7 +83,7 @@ in
       default = null;
       example = 1.25;
       description = ''
-        Display scale for every monitor. Stilra defaults to 1.0. Plasma's
+        Display scale for every monitor. Stilra defaults to 1.15. Plasma's
         default is worked out at login from each monitor's native pixel count,
         linearly, never below 1.0 and rounded to the nearest 0.05.
         2560x1440 (3.7 MP) and smaller is 1.0,

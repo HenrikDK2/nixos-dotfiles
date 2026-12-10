@@ -44,7 +44,7 @@ The new generation is used from the next reboot. Later changes are applied with 
   - `groups`: extra groups (`wheel` for sudo, `networkmanager` to change networks).
   - `git`: `user.name` and `user.email` for git.
   - `bundles`: which apps this user gets, from the table below. A bundle's system side (such as 32-bit graphics for gaming) is turned on when any user has it.
-- **`display.scale`**: one fixed scale for every monitor in Stilra or Plasma. Stilra defaults to 1.0 and Plasma scales automatically.
+- **`display.scale`**: one fixed scale for every monitor in Stilra or Plasma. Stilra defaults to 1.15 and Plasma scales automatically.
 
 Every user gets Firefox, git, micro, fastfetch and the fish shell, plus GameBoost, the performance tuning and the automatic maintenance, which are always on.
 

@@ -38,9 +38,6 @@ in
       '')
     ];
 
-    # Record Stilra performance traces from login (dumped with stilra-profile).
-    home.sessionVariables.STILRA_PROFILE = "1";
-
     # Match the Plasma Konsole "Clean" profile: Monaspace 14, 70 % opaque, blurred behind.
     programs.alacritty = {
       enable = true;
