@@ -8,7 +8,7 @@
     useBabelfish = true;
 
     shellAliases = {
-      nix-switch = "sudo nixos-rebuild switch --impure --no-reexec --flake /home/henrik/nixos#nixos";
+      nix-switch = "nix-limited switch";
     };
 
     interactiveShellInit = ''
