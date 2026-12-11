@@ -9,10 +9,9 @@
   nix.daemonCPUSchedPolicy = "batch";
   nix.daemonIOSchedClass = "idle";
 
-  # Prioritize desktop responsiveness without a fixed CPU quota.
   systemd.slices.builds.sliceConfig = {
     CPUAccounting = true;
-    CPUQuota = "infinity";
+    CPUQuota = "";
     CPUWeight = 10;
 
     MemoryAccounting = true;
@@ -24,7 +23,7 @@
     IOWeight = 10;
   };
 
-  # Reserve one online logical CPU for the system.
+  # Reserve one logical CPU for desktop responsiveness.
   systemd.services.nix-build-cpus = {
     description = "Reserve a CPU for desktop responsiveness";
 
@@ -61,7 +60,7 @@
       allowed="$(IFS=,; echo "''${cpus[*]}")"
 
       systemctl set-property --runtime builds.slice \
-        CPUQuota=infinity \
+        CPUQuota= \
         AllowedCPUs="$allowed"
 
       echo "Nix build CPUs: $allowed"
@@ -69,7 +68,7 @@
   };
 
   systemd.services.nix-daemon = {
-    requires = [ "nix-build-cpus.service" ];
+    wants = [ "nix-build-cpus.service" ];
     after = [ "nix-build-cpus.service" ];
 
     serviceConfig = {

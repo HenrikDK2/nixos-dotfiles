@@ -57,7 +57,7 @@ readonly total reserved cpu_budget allowed_cpus cores available
 
 # Kernel-enforced resource constraints.
 properties=(
-  "CPUQuota=infinity"
+  "CPUQuota="
   "AllowedCPUs=$allowed_cpus"
   "CPUWeight=10"
   "MemoryHigh=$memory_high"
