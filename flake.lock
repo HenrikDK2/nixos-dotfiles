@@ -62,11 +62,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796784836,
-        "narHash": "sha256-fzCMzNTaeMOL5uqo0RiSR/DleeI75Onb3CsyW0lQegg=",
+        "lastModified": 1796916742,
+        "narHash": "sha256-iTPh4WPCawtNrAhucyHtHa/78BxC3KoQIRIOEM2ue+U=",
         "owner": "kunkka19xx",
         "repo": "look",
-        "rev": "3aec137e245dc37e70a9d1b063632e38a580fab1",
+        "rev": "5863f89ef256a91803dd07af8e8edd38c78bd6ad",
         "type": "github"
       },
       "original": {
@@ -124,11 +124,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796895929,
-        "narHash": "sha256-A6H6nejMOKJ+7rz9kGJMX16duR/Kj77zKCj9Paxscbw=",
+        "lastModified": 1796960119,
+        "narHash": "sha256-CbUcD9A9Zme3PtEbQfsE9iBExwMzz851OUB/nXVAISg=",
         "owner": "HenrikDK2",
         "repo": "nixos-x86-64-v3-repo",
-        "rev": "aea38a583cad1ac9082523e39b9ccbd5a8c21ae3",
+        "rev": "c002a801357956224ddbb372dba34ae11df18fd9",
         "type": "github"
       },
       "original": {
@@ -171,11 +171,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1796739320,
-        "narHash": "sha256-/x8d4PRON8Hla+QqnVZEWD9ltn1/F8QF506et/fsdSc=",
-        "rev": "9215894a320ddc5c43b6bae70a5aee66b7fe061a",
+        "lastModified": 1796878850,
+        "narHash": "sha256-qDlAwzbyYrbYm/PIKYPlpLKOV+fi2da5fuK0QT/69SM=",
+        "rev": "aa994752b26810444f71141fd14eb427c0748824",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1138872.9215894a320d/nixexprs.tar.zst"
+        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1139721.aa994752b268/nixexprs.tar.zst"
       },
       "original": {
         "type": "tarball",
@@ -304,11 +304,11 @@
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1796948990,
-        "narHash": "sha256-Il7D9Qfh5qn5PlvVuj7IZZDxtzQOxIdAftMZpD1jOog=",
+        "lastModified": 1796952541,
+        "narHash": "sha256-zGvxWRftGppVGmXVRhENm2HuaZpV0Q0NxBm1+toqvXo=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "51ed82b27fc5db03712802d0e2d84e21b6115e47",
+        "rev": "9778535a8eea5e40723b81855dd495c8636dd83b",
         "type": "github"
       },
       "original": {
