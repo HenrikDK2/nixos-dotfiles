@@ -131,7 +131,12 @@ cmd_build() {
 }
 
 cmd_switch() {
-  # Resolve the rebuild executable before entering sudo.
+  if (( EUID == 0 )); then
+    echo "nix-limited: Run switch as your normal user, without sudo." >&2
+    return 1
+  fi
+
+  # Resolve the rebuild executable before requesting elevation.
   local rebuild
   rebuild="$(command -v nixos-rebuild)"
 
@@ -140,15 +145,15 @@ cmd_switch() {
     builds.slice \
     "${properties[@]}"
 
-  # Place the rebuild inside the same slice as the Nix daemon.
-  exec sudo systemd-run \
+  # Keep the evaluator and Git-backed flake access unprivileged.
+  # The Nix daemon still builds in builds.slice; elevate only deployment.
+  exec systemd-run --user \
     "${limits[@]}" \
-    --slice=builds.slice \
     --description="Resource-aware NixOS rebuild" \
     -- \
     env NIX_REMOTE=daemon \
     nice -n 10 ionice -c 3 \
-    "$rebuild" switch \
+    "$rebuild" switch --sudo \
     --impure \
     --no-reexec \
     --flake "$HOME/nixos#nixos" \

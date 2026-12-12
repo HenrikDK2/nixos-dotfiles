@@ -8,11 +8,11 @@ On a fresh NixOS install (it keeps using `/etc/nixos/hardware-configuration.nix`
 
 ```bash
 nix-shell -p git --run "git clone https://github.com/HenrikDK2/nixos-dotfiles $HOME/nixos"
-sudo NIX_CONFIG="experimental-features = nix-command flakes" nixos-rebuild boot --impure --flake ~/nixos#nixos
+NIX_CONFIG="experimental-features = nix-command flakes" nixos-rebuild boot --sudo --impure --flake ~/nixos#nixos
 reboot
 ```
 
-Later changes are applied with `nix-switch`. The system also upgrades itself once a day, never while a game is running.
+Later changes are applied with `nix-switch` (without sudo). The system also upgrades itself once a day, never while a game is running. Both paths access the Git checkout as its owner and elevate only the system deployment.
 
 ## Users and profiles
 
