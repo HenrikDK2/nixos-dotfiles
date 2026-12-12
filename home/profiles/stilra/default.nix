@@ -22,7 +22,6 @@ in
   programs.thunderbird.policies.ExtensionSettings."farahats9@yahoo.com".installation_mode = "blocked";
 
   home.packages = [
-    pkgs.tux-manager
     pkgs.monaspace.static
     (pkgs.runCommandLocal "monaspace-argon-nf" { } ''
       install -Dm444 -t $out/share/fonts/opentype \
@@ -102,7 +101,6 @@ in
 
       keybinds."Super+Return" = "terminal";
       keybinds."Mod+Space" = "launcher";
-      keybinds."Ctrl+Alt+code111" = "spawn ${lib.getExe pkgs.tux-manager}";
 
       panel = {
         enabled = true;
