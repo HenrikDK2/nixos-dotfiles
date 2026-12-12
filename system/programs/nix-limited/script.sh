@@ -54,15 +54,15 @@ if (( parallelism < 1 )); then
   parallelism=1
 fi
 
-# Split the existing budget between derivations and compiler threads.
-# Aim for at least four threads per derivation when parallelism permits.
-max_jobs=$((parallelism / 4))
-if (( max_jobs < 1 )); then
-  max_jobs=1
-elif (( max_jobs > 4 )); then
-  max_jobs=4
+# Favor independent derivations: many builders cannot use four threads.
+# Keep the existing CPU/RAM slot budget and remove the arbitrary job cap.
+# Give each derivation two threads when the budget permits, distributing
+# the remaining budget across concurrent derivations.
+cores=1
+if (( parallelism >= 2 )); then
+  cores=2
 fi
-cores=$((parallelism / max_jobs))
+max_jobs=$((parallelism / cores))
 
 readonly total reserved cpu_budget allowed_cpus parallelism max_jobs cores available
 
