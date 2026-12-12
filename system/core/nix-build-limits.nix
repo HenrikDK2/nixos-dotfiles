@@ -2,20 +2,17 @@
 
 {
   nix.settings = {
-    # Conservative defaults for direct nix commands and unattended upgrades.
-    # nix-limited selects a CPU/memory-aware budget for interactive builds.
-    max-jobs = 2;
-    cores = 6;
+    max-jobs = 1;
+    cores = 0;
   };
 
-  nix.daemonCPUSchedPolicy = "other";
-  nix.daemonIOSchedClass = "best-effort";
+  nix.daemonCPUSchedPolicy = "batch";
+  nix.daemonIOSchedClass = "idle";
 
   systemd.slices.builds.sliceConfig = {
     CPUAccounting = true;
     CPUQuota = "";
-    # CPU affinity reserves a logical CPU; no artificial quota or starvation.
-    CPUWeight = 100;
+    CPUWeight = 10;
 
     MemoryAccounting = true;
     MemoryHigh = "70%";
@@ -23,7 +20,7 @@
     MemorySwapMax = "2G";
 
     IOAccounting = true;
-    IOWeight = 100;
+    IOWeight = 10;
   };
 
   # Reserve one logical CPU for desktop responsiveness.
@@ -76,6 +73,7 @@
 
     serviceConfig = {
       Slice = "builds.slice";
+      Nice = 10;
     };
   };
 }
