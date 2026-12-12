@@ -4,10 +4,11 @@ readonly gate_flag=/run/gameboost/running.flag \
          gate_min_age=86400 \
          flake="@flakeDir@"
 
-readonly git_cmd=(git -C "$flake"
+# Never let root write into the user's working tree or Git metadata.
+readonly as_flake_user=(runuser -u "@flakeUser@" --)
+readonly git_cmd=("${as_flake_user[@]}" git -C "$flake"
   -c user.name="nixos-autoupgrade"
-  -c user.email="autoupgrade@localhost"
-  -c safe.directory="$flake")
+  -c user.email="autoupgrade@localhost")
 
 # schedule_check EPOCH: one more check at that time (nixos-upgrade-due.timer).
 # A wall-clock timer, so time spent asleep counts and a check that came due
@@ -66,7 +67,7 @@ if read -r gate_created _ 2>/dev/null < "$gate_stamp"; then
 fi
 
 # ---------- Update flake (only reached when an upgrade is due) ----------
-if ! nix flake update --flake "$flake"; then
+if ! "${as_flake_user[@]}" nix flake update --flake "$flake"; then
   echo "flake update failed; retrying in an hour."
   exit 255
 fi
