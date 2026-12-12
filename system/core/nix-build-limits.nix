@@ -23,9 +23,9 @@
     IOWeight = 10;
   };
 
-  # Reserve one logical CPU for desktop responsiveness.
+  # Reserve up to two logical CPUs for desktop responsiveness.
   systemd.services.nix-build-cpus = {
-    description = "Reserve a CPU for desktop responsiveness";
+    description = "Reserve CPUs for desktop responsiveness";
 
     wantedBy = [ "multi-user.target" ];
     before = [ "nix-daemon.service" ];
@@ -53,7 +53,9 @@
         exit 1
       fi
 
-      if (( ''${#cpus[@]} > 1 )); then
+      if (( ''${#cpus[@]} > 2 )); then
+        cpus=("''${cpus[@]:2}")
+      elif (( ''${#cpus[@]} > 1 )); then
         cpus=("''${cpus[@]:1}")
       fi
 
