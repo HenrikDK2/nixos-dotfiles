@@ -17,10 +17,12 @@ if (( total == 0 )); then
   exit 1
 fi
 
-# Reserve one logical CPU for the system whenever possible.
+# Reserve up to two logical CPUs, leaving at least one for builds.
 reserved=0
 
-if (( total > 1 )); then
+if (( total > 2 )); then
+  reserved=2
+elif (( total > 1 )); then
   reserved=1
 fi
 
@@ -92,7 +94,7 @@ Commands:
   help    Show this help.
 
 Resource policy:
-  - Reserve one logical CPU for the system.
+  - Reserve up to two logical CPUs for the system.
   - Scale independent builds according to available memory.
   - Let each build use idle CPUs within the shared CPU limit.
   - Prioritize interactive applications.
