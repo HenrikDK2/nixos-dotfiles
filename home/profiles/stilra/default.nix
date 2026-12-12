@@ -94,6 +94,7 @@ in
       "app steam" = app 3 "${pkgs.steam}/bin/steam >/dev/null 2>&1";
       "app Steam" = tile 3;
 
+      gaps = { inner = 0; outer = 0; };
       output.scale = 1.15;
       terminal = "alacritty";
       launcher = "stilra-seek";
