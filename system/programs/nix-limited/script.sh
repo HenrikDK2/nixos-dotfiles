@@ -1,9 +1,8 @@
 # Resource-aware Nix builds that prioritize desktop responsiveness.
 
-readonly memory_high="70%"
-readonly memory_max="85%"
-readonly memory_swap="2G"
-readonly memory_per_job=$((1536 * 1024 * 1024))
+# Estimate compiler slots using 1 GiB each; the daemon slice enforces
+# the actual shared memory limit, including concurrent derivations.
+readonly memory_per_job=$((1024 * 1024 * 1024))
 
 # Detect online logical CPUs.
 mapfile -t cpus < <(
@@ -42,109 +41,84 @@ done < /proc/meminfo
 memory_budget=$((available * 80 / 100))
 memory_jobs=$((memory_budget / memory_per_job))
 
-# Scale compilation parallelism according to CPU and memory.
-cores=$cpu_budget
-
-if (( memory_jobs < cores )); then
-  cores=$memory_jobs
+# Budget both derivation-level and compiler-level parallelism. Keep
+# several compiler slots per derivation, allow independent derivations
+# to run concurrently, and do not multiply the CPU/memory budget.
+parallelism=$cpu_budget
+if (( memory_jobs < parallelism )); then
+  parallelism=$memory_jobs
+fi
+if (( parallelism < 1 )); then
+  parallelism=1
 fi
 
-if (( cores < 1 )); then
-  cores=1
+max_jobs=$((parallelism / 6))
+if (( max_jobs < 1 )); then
+  max_jobs=1
+elif (( max_jobs > 4 )); then
+  max_jobs=4
 fi
+cores=$((parallelism / max_jobs))
 
-readonly total reserved cpu_budget allowed_cpus cores available
-
-# Kernel-enforced resource constraints.
-properties=(
-  "CPUQuota="
-  "AllowedCPUs=$allowed_cpus"
-  "CPUWeight=10"
-  "MemoryHigh=$memory_high"
-  "MemoryMax=$memory_max"
-  "MemorySwapMax=$memory_swap"
-  "IOWeight=10"
-)
-
-limits=(--scope)
-
-for property in "${properties[@]}"; do
-  limits+=("--property=$property")
-done
+readonly total reserved cpu_budget allowed_cpus parallelism max_jobs cores available
 
 usage() {
   cat <<'EOF'
-Usage: nix-limited <build|switch> [args...]
+Usage: nix-limited <build|switch|budget> [args...]
 
 Commands:
   build   Run a resource-aware Nix build.
   switch  Rebuild NixOS with desktop-friendly resource limits.
+  budget  Show the estimated build budget explicitly.
   help    Show this help.
 
 Resource policy:
   - Reserve one logical CPU for the system.
-  - Scale compilation jobs according to available memory.
-  - Prioritize interactive applications.
-  - Throttle memory usage before excessive memory pressure.
+  - Scale concurrent derivations and compiler threads according to memory.
+  - Share the system build slice and its resource limits.
+  - Keep normal build output; show budget details only on request.
 EOF
 }
 
 show_limits() {
   printf '%s\n' \
-    "nix-limited: Resource budget" \
+    "nix-limited: Estimated resource budget" \
     "  CPU threads:       $total" \
     "  Reserved threads:  $reserved" \
     "  Build threads:     $cpu_budget" \
     "  Allowed CPUs:      $allowed_cpus" \
-    "  Compilation jobs:  $cores" \
-    "  Available RAM:     $((available / 1024 / 1024)) MiB" \
-    "  Memory soft limit: $memory_high" \
-    "  Memory hard limit: $memory_max" \
-    "  Swap limit:        $memory_swap" \
-    "  Scheduling:        background priority"
+    "  Parallel builds:   $max_jobs" \
+    "  Cores per build:   $cores" \
+    "  Compiler slots:    $((max_jobs * cores))" \
+    "  Available RAM:     $((available / 1024 / 1024)) MiB"
 }
 
 cmd_build() {
-  show_limits
-
-  exec systemd-run --user \
-    "${limits[@]}" \
-    --description="Resource-aware Nix build" \
-    -- \
-    nice -n 10 ionice -c 3 \
-    nix --store daemon build \
-    "$@" \
-    --max-jobs 1 \
-    --cores "$cores"
+  # The daemon (not this client) performs the builds in builds.slice.
+  exec nix --store daemon build \
+    --max-jobs "$max_jobs" \
+    --cores "$cores" \
+    "$@"
 }
 
 cmd_switch() {
-  show_limits
-
   # Resolve the rebuild executable before entering sudo.
   local rebuild
   rebuild="$(command -v nixos-rebuild)"
 
-  # Ensure daemon-side limits are active before building.
-  sudo systemctl set-property --runtime \
-    builds.slice \
-    "${properties[@]}"
-
-  # Place the rebuild inside the same slice as the Nix daemon.
-  exec sudo systemd-run \
-    "${limits[@]}" \
+  # Inherit the daemon slice policy; do not overwrite runtime properties.
+  exec sudo systemd-run --quiet --scope \
     --slice=builds.slice \
     --description="Resource-aware NixOS rebuild" \
     -- \
     env NIX_REMOTE=daemon \
-    nice -n 10 ionice -c 3 \
     "$rebuild" switch \
     --impure \
     --no-reexec \
     --flake "$HOME/nixos#nixos" \
-    "$@" \
-    --max-jobs 1 \
-    --cores "$cores"
+    --max-jobs "$max_jobs" \
+    --cores "$cores" \
+    "$@"
 }
 
 main() {
@@ -160,6 +134,9 @@ main() {
       ;;
     switch)
       cmd_switch "$@"
+      ;;
+    budget)
+      show_limits
       ;;
     help | -h | --help)
       usage
