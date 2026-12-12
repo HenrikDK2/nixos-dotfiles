@@ -34,7 +34,9 @@ let
   games = [
     "^[^ ]*/reaper SteamLaunch AppId=[0-9]+ --( |$)"
 
-    ".*/proton waitforexitandrun"
+    # A bare Proton invocation is infrastructure, not a game launch.
+    # Require a non-option Windows executable target after the verb.
+    ".*/proton waitforexitandrun +\"?[^ -].*\\.([Ee][Xx][Ee])\"?( |$)"
     "minecraft.+\\.jar"
     "^[^ ]*/Games/.+\\.(AppImage|x86_64|i386)( |$)"
     "/steamapps/common/.+\\.(AppImage|x86_64|i386)"
