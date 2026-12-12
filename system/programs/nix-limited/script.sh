@@ -42,27 +42,25 @@ done < /proc/meminfo
 memory_budget=$((available * 80 / 100))
 memory_jobs=$((memory_budget / memory_per_job))
 
-# Preserve the original aggregate CPU and memory budget, but allow
-# independent derivations to run concurrently instead of serializing them.
+# Size independent build concurrency conservatively from available RAM.
+# Do not divide per-build threads by the number of possible derivations:
+# the dependency graph often has fewer runnable builds than max_jobs.
+# The shared builds.slice enforces the actual CPU and memory ceilings.
 parallelism=$cpu_budget
-
 if (( memory_jobs < parallelism )); then
   parallelism=$memory_jobs
 fi
-
 if (( parallelism < 1 )); then
   parallelism=1
 fi
 
-# Favor independent derivations: many builders cannot use four threads.
-# Keep the existing CPU/RAM slot budget and remove the arbitrary job cap.
-# Give each derivation two threads when the budget permits, distributing
-# the remaining budget across concurrent derivations.
-cores=1
-if (( parallelism >= 2 )); then
-  cores=2
+# Budget roughly four estimated compiler slots per independent build.
+# Allow any single build to use the whole CPU budget when others are idle.
+max_jobs=$((parallelism / 4))
+if (( max_jobs < 1 )); then
+  max_jobs=1
 fi
-max_jobs=$((parallelism / cores))
+cores=$cpu_budget
 
 readonly total reserved cpu_budget allowed_cpus parallelism max_jobs cores available
 
@@ -95,7 +93,8 @@ Commands:
 
 Resource policy:
   - Reserve one logical CPU for the system.
-  - Scale compilation jobs according to available memory.
+  - Scale independent builds according to available memory.
+  - Let each build use idle CPUs within the shared CPU limit.
   - Prioritize interactive applications.
   - Throttle memory usage before excessive memory pressure.
 EOF
@@ -110,7 +109,7 @@ show_limits() {
     "  Allowed CPUs:      $allowed_cpus" \
     "  Parallel builds:   $max_jobs" \
     "  Cores per build:   $cores" \
-    "  Compiler slots:    $((max_jobs * cores))" \
+    "  Shared CPU limit:  $cpu_budget logical CPUs" \
     "  Available RAM:     $((available / 1024 / 1024)) MiB" \
     "  Memory soft limit: $memory_high" \
     "  Memory hard limit: $memory_max" \
