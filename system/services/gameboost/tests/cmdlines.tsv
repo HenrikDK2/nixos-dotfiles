@@ -24,6 +24,11 @@ excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1091500
 excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=1237970 -- /home/u/.local/share/Steam/ubuntu12_32/steam-launch-wrapper -- /home/u/.local/share/Steam/steamapps/common/Proton 9.0 (Beta)/proton waitforexitandrun C:/Program Files/Electronic Arts/EA Desktop/EA Desktop/EALauncher.exe link2ea://launchgame/1237970
 
 # Proton / Wine processes: Windows paths in either separator.
+excluded	python3 /nix/store/9lgzffq2mk8527n2dfzw9qin6aipskk9-proton-cachyos-x86_64-v3-11.0-20261015/share/steam/compatibilitytools.d/proton-cachyos-x86_64-v3/proton waitforexitandrun /home/henrik/Downloads/NDP48-x86-x64-AllOS-ENU.exe
+excluded	Z:\home\u\Downloads\NDP481-x86-x64-AllOS-ENU.exe /quiet
+excluded	python3 /opt/proton waitforexitandrun "/home/u/Downloads/ndp48-web.EXE"
+excluded	/home/u/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=123456 -- /opt/proton waitforexitandrun /home/u/Downloads/NDP48-x86-x64-AllOS-ENU.exe
+game	Z:\home\u\Games\NDPGame\game.exe
 none	python3 /nix/store/9lgzffq2mk8527n2dfzw9qin6aipskk9-proton-cachyos-x86_64-v3-11.0-20261015/share/steam/compatibilitytools.d/proton-cachyos-x86_64-v3/proton waitforexitandrun
 none	python3 /opt/proton waitforexitandrun --help
 none	python3 /opt/proton waitforexitandrun   

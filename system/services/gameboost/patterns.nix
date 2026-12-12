@@ -50,6 +50,8 @@ let
     "^[^ ]*/reaper SteamLaunch AppId=[0-9]+ Install=1( |$)"
     "iscriptevaluator\\.exe"
     "/Steam/legacycompat/"
+    # .NET Framework offline/web installers (NDP), not game executables.
+    "(^|/| )[Nn][Dd][Pp][0-9][0-9A-Za-z._-]*\\.([Ee][Xx][Ee])\"?( |$)"
   ];
 
   excludes = reaperExcludes ++ [
