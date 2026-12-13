@@ -9,7 +9,7 @@
     };
 
     stilra = {
-      url = "github:HenrikDK2/Stilra/fix/portal-mouse-modifiers";
+      url = "github:HenrikDK2/Stilra/main";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
