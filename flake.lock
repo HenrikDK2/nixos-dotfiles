@@ -304,15 +304,16 @@
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1797132978,
-        "narHash": "sha256-rKD5jYScytvi97lV0/at6GitumJtz688xb7JYU289Oo=",
+        "lastModified": 1797135862,
+        "narHash": "sha256-zAqsgrdgecEUl2p3Zfkqts3Y8CDGgH86sBv3I5KY0pU=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "9723de48da066aa714afbd0741569bb681054398",
+        "rev": "6b3b9735d59f296c7d8af7fa26914cade81de49f",
         "type": "github"
       },
       "original": {
         "owner": "HenrikDK2",
+        "ref": "fix/portal-mouse-modifiers",
         "repo": "Stilra",
         "type": "github"
       }

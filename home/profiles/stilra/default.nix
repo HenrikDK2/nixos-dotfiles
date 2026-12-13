@@ -88,6 +88,11 @@ in
   programs.stilra = {
     enable = true;
 
+    globalShortcuts.discord.push-to-mute = {
+      key = "Mouse5";
+      ignoreAdditionalModifiers = true;
+    };
+
     settings = {
       "app thunderbird" = app 1 "${config.programs.thunderbird.finalPackage}/bin/thunderbird";
       "app discord" = app 2 "${pkgs.discord}/bin/discord";
