@@ -88,6 +88,7 @@ in
   programs.stilra = {
     enable = true;
 
+    keyboardOnlyRecorders = [ "discord" ];
     globalShortcuts.discord.discord-push-to-mute = {
       key = "Mouse5";
       ignoreAdditionalModifiers = true;
@@ -95,10 +96,7 @@ in
 
     settings = {
       "app thunderbird" = app 1 "${config.programs.thunderbird.finalPackage}/bin/thunderbird";
-      "app discord" = app 2 "${pkgs.discord}/bin/discord" // {
-        # Discord’s Wayland recorder only accepts keys. Send Mouse 4/5 as F13/F14.
-        side-button-keys = true;
-      };
+      "app discord" = app 2 "${pkgs.discord}/bin/discord";
       "app steam" = app 3 "${pkgs.steam}/bin/steam >/dev/null 2>&1";
       "app Steam" = tile 3;
 
