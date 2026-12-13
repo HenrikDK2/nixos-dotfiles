@@ -95,7 +95,10 @@ in
 
     settings = {
       "app thunderbird" = app 1 "${config.programs.thunderbird.finalPackage}/bin/thunderbird";
-      "app discord" = app 2 "${pkgs.discord}/bin/discord";
+      "app discord" = app 2 "${pkgs.discord}/bin/discord" // {
+        # Keep native pointer events even when an older compositor reloads this profile.
+        side-button-keys = false;
+      };
       "app steam" = app 3 "${pkgs.steam}/bin/steam >/dev/null 2>&1";
       "app Steam" = tile 3;
 
