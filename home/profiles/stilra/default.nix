@@ -88,7 +88,7 @@ in
   programs.stilra = {
     enable = true;
 
-    globalShortcuts.discord.push-to-mute = {
+    globalShortcuts.discord.discord-push-to-mute = {
       key = "Mouse5";
       ignoreAdditionalModifiers = true;
     };
