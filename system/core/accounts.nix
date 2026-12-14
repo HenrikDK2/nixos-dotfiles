@@ -4,6 +4,8 @@ let
   profilesDir = ../../home/profiles;
   profileNames = lib.attrNames (lib.filterAttrs (_: type: type == "directory") (builtins.readDir profilesDir));
 
+  zerotierAccounts = lib.filter (a: a.zerotier.enable) (lib.attrValues config.accounts);
+
   nullOr = type: lib.mkOption { type = lib.types.nullOr type; default = null; };
 in
 {
@@ -24,6 +26,18 @@ in
           name = nullOr lib.types.str;
           email = nullOr lib.types.str;
         };
+        zerotier = {
+          enable = lib.mkEnableOption "the system-wide ZeroTier service for this account";
+          networks = lib.mkOption {
+            type = lib.types.listOf (lib.types.strMatching "[0-9a-fA-F]{16}");
+            default = [ ];
+            example = [ "0123456789abcdef" ];
+            description = ''
+              ZeroTier network IDs to join when this account enables ZeroTier.
+              Networks from all enabled accounts are shared by the whole machine.
+            '';
+          };
+        };
       };
     });
   };
@@ -36,6 +50,11 @@ in
 
   config = {
     profiles = lib.unique (lib.mapAttrsToList (_: a: a.profile) config.accounts);
+
+    services.zerotierone = lib.mkIf (zerotierAccounts != [ ]) {
+      enable = true;
+      joinNetworks = lib.unique (map lib.toLower (lib.concatMap (a: a.zerotier.networks) zerotierAccounts));
+    };
 
     users.users = lib.mapAttrs
       (_: a: {

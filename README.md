@@ -31,6 +31,28 @@ accounts.anna = {
 
 The GPU (AMD, x86-64-v3 Mesa) and hostname are plain values in `system/hardware/gpu.nix` and `system/core/network.nix`.
 
+### ZeroTier
+
+Each account can enable ZeroTier and choose one or more networks. Set the account's `zerotier` block in `configuration.nix`:
+
+```nix
+accounts.henrik = {
+  # Keep the account's existing profile, groups, git settings, etc.
+  zerotier = {
+    enable = true;
+    networks = [ "0123456789abcdef" ]; # Replace with your network ID.
+  };
+};
+```
+
+ZeroTier defaults to disabled, with no networks. Network IDs must contain exactly 16 hexadecimal characters; uppercase is accepted. Networks from enabled accounts are combined, lowercased and deduplicated. An enabled account with an empty list starts the service without requesting any networks. Disabled accounts contribute no networks.
+
+Run `nix-switch` to apply the change, then authorize the machine in your ZeroTier network controller if the network is private. Check its status with `sudo zerotier-cli listnetworks`.
+
+ZeroTier runs as one system service: these account settings select the machine's networks, and connectivity is available to all users regardless of who is logged in.
+
+The NixOS service joins configured networks but does not automatically leave networks removed from the configuration. To leave a network, remove its ID from every enabled account, run `nix-switch`, then run `sudo zerotier-cli leave <network-id>` while the service is running. If this is the last enabled account, leave the networks before disabling ZeroTier; stopping the service retains its saved memberships.
+
 ## Layout
 
 ```
