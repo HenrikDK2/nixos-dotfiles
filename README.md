@@ -53,6 +53,32 @@ ZeroTier runs as one system service: these account settings select the machine's
 
 The NixOS service joins configured networks but does not automatically leave networks removed from the configuration. To leave a network, remove its ID from every enabled account, run `nix-switch`, then run `sudo zerotier-cli leave <network-id>` while the service is running. If this is the last enabled account, leave the networks before disabling ZeroTier; stopping the service retains its saved memberships.
 
+### SMB file sharing
+
+Stilra's **Files → Network** view discovers shared folders on connected networks, including your LAN and ZeroTier. Open a computer, choose its share and sign in with that computer's SMB account when prompted. A server that does not advertise itself can still be opened by entering `smb://10.147.17.45/` or `smb://10.147.17.45/share-name`. Discovery does not require sharing a local folder or enabling ZeroTier.
+
+To share an account's own `Shared` folder, enable SMB independently of its ZeroTier settings:
+
+```nix
+accounts.henrik.smb.enable = true;
+```
+
+This is enabled for `henrik` in the supplied configuration. After applying it with `nix-switch`, set a Samba password once:
+
+```bash
+sudo smbpasswd -a henrik
+```
+
+Enter a password at the prompt. Samba keeps its password database locally; the SMB password is separate from the account's Linux login password and is not stored in these Nix files. Give your friend the SMB username `henrik` and this SMB password.
+
+The share is named **`henrik-shared`** and points to **`/home/henrik/Shared`**. For another enabled account, its share is named `<username>-shared` and uses `Shared` inside that user's configured home directory. Put the files you want to exchange in this folder. It is created with that account's ownership and private permissions; authenticated access to its share is limited to the same username. Files and folders created through SMB are private to that account, and shared symlinks are not followed. Each enabled account needs its own `smbpasswd -a <username>` setup. Home directories and printers are not exported.
+
+Friends can find this computer in their network browser, or connect using `smb://nixos.local/henrik-shared` where mDNS works. Windows also accepts `\\nixos.local\henrik-shared` in File Explorer. Over ZeroTier, use this computer's ZeroTier address if name discovery is unavailable. The SMB server accepts authenticated SMB2/3 connections over connected networks; no peer IP is hardcoded, and no router port forwarding is required for ZeroTier.
+
+Automatic discovery finds computers that advertise SMB through WSD or mDNS. Your friend's computer still needs its shared folder, user permissions and network discovery configured. Both computers must join the same ZeroTier network and be authorized by its controller when the network is private. Multicast and the network's flow rules must permit discovery traffic; otherwise, open the server's `smb://` address directly. The ZeroTier `peers` list also contains infrastructure nodes and is not a list of shared folders.
+
+Turning `smb.enable` off removes that account's share without deleting its files. The SMB server stops when no accounts enable sharing; network browsing remains available.
+
 ## Layout
 
 ```
@@ -62,7 +88,7 @@ lib/import-all.nix  importAll: every module under a folder, so nothing is listed
 system/             machine-wide, imported with importAll
   core/             boot, nix, locale, users, shell, network, memory, sysctl, accounts (users and Home Manager)
   hardware/         gpu, audio, udev
-  services/         GameBoost, automatic updates, scheduled maintenance
+  services/         SMB sharing and discovery, GameBoost, automatic updates, scheduled maintenance
   programs/         system-wide programs: gaming (Steam and Proton), nix-ld, nix-session
   desktop.nix       what every desktop profile gets
 home/               everything for the user
