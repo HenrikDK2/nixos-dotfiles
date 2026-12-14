@@ -63,7 +63,7 @@ system/             machine-wide, imported with importAll
   core/             boot, nix, locale, users, shell, network, memory, sysctl, accounts (users and Home Manager)
   hardware/         gpu, audio, udev
   services/         GameBoost, automatic updates, scheduled maintenance
-  programs/         system-wide programs: gaming (Steam and Proton), nix-session
+  programs/         system-wide programs: gaming (Steam and Proton), nix-ld, nix-session
   desktop.nix       what every desktop profile gets
 home/               everything for the user
   default.nix       what every user gets; imports programs/ with importAll
@@ -73,6 +73,33 @@ home/               everything for the user
 ```
 
 `importAll` takes a folder's `.nix` files, and for a subfolder with a `default.nix` only that file, which imports the folder's own extras. `files/` and dot folders are skipped.
+
+## Downloaded Linux programs (nix-ld)
+
+`system/programs/nix-ld.nix` enables the dynamic loader for downloaded native Linux
+executables such as NVForever. It adds ALSA, Vulkan, Wayland and X11 runtime
+libraries to the common libraries supplied by NixOS.
+
+After pulling this configuration, apply it as your normal user:
+
+```bash
+nix-switch
+```
+
+When first enabling nix-ld, **log out of the desktop and log back in**, or reboot,
+so the session receives `NIX_LD` and `NIX_LD_LIBRARY_PATH`. Then launch NVForever
+from its unpacked directory:
+
+```bash
+cd ~/Downloads/NVForever/NVForever-v0.9.2-x86_64-unknown-linux-gnu
+./nvforever.sh
+```
+
+If another downloaded program reports a missing shared library, add its Nixpkgs
+package to `programs.nix-ld.libraries` in `system/programs/nix-ld.nix` and run
+`nix-switch` again. Library additions take effect on rebuild; the logout is only
+needed when first enabling nix-ld. See the [NixOS instructions for non-Nix
+executables](https://nix.dev/guides/faq#how-to-run-non-nix-executables).
 
 ## Temporary apps (nix-session)
 
