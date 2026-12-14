@@ -13,9 +13,12 @@
       email = "30632653+HenrikDK2@users.noreply.github.com";
     };
 
+    smb.enable = true;
+
     zerotier = {
       enable = true;
       networks = [ "f3797ba7a838c412" ];
     };
   };
 }
+

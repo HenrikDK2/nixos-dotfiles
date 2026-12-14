@@ -26,6 +26,7 @@ in
           name = nullOr lib.types.str;
           email = nullOr lib.types.str;
         };
+        smb.enable = lib.mkEnableOption "an authenticated SMB share for this account's Shared folder";
         zerotier = {
           enable = lib.mkEnableOption "the system-wide ZeroTier service for this account";
           networks = lib.mkOption {
@@ -88,3 +89,4 @@ in
       config.home-manager.users;
   };
 }
+
