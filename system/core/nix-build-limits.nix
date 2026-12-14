@@ -2,7 +2,8 @@
 
 {
   nix.settings = {
-    max-jobs = 1;
+    # Use Nix automatic parallelism; builds.slice enforces CPU affinity.
+    max-jobs = "auto";
     cores = 0;
   };
 

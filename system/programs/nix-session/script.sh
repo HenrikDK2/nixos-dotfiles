@@ -12,7 +12,7 @@ usage() {
 Usage: nix-session <command> [args]
 
 Temporarily build and expose flake packages on PATH.
-Builds automatically adapt to available CPU and memory.
+Builds use automatic Nix parallelism with CPU and memory safeguards.
 
 Commands:
   add [flake-ref] [build args...]  Build and expose a package (default: .)

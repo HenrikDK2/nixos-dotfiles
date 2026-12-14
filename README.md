@@ -14,6 +14,8 @@ reboot
 
 Later changes are applied with `nix-switch` (without sudo). The system also upgrades itself once a day, never while a game is running. Both paths access the Git checkout as its owner and elevate only the system deployment.
 
+Nix builds use `max-jobs = auto` rather than a custom job-count cap. The build CPU affinity leaves two logical CPUs available for the desktop on machines with at least three, and the existing memory and swap limits remain in place. `nix-limited budget` shows the current CPU reservation and build policy.
+
 ## Users and profiles
 
 Users are defined in `configuration.nix`, one block each. The block creates the system account and the user's Home Manager setup:

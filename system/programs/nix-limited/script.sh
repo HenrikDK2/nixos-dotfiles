@@ -3,7 +3,6 @@
 readonly memory_high="70%"
 readonly memory_max="85%"
 readonly memory_swap="2G"
-readonly memory_per_job=$((1536 * 1024 * 1024))
 
 # Detect online logical CPUs.
 mapfile -t cpus < <(
@@ -40,31 +39,12 @@ while read -r key value _; do
   fi
 done < /proc/meminfo
 
-# Budget 80% of currently available memory for compilation.
-memory_budget=$((available * 80 / 100))
-memory_jobs=$((memory_budget / memory_per_job))
-
-# Size independent build concurrency conservatively from available RAM.
-# Do not divide per-build threads by the number of possible derivations:
-# the dependency graph often has fewer runnable builds than max_jobs.
-# The shared builds.slice enforces the actual CPU and memory ceilings.
-parallelism=$cpu_budget
-if (( memory_jobs < parallelism )); then
-  parallelism=$memory_jobs
-fi
-if (( parallelism < 1 )); then
-  parallelism=1
-fi
-
-# Budget roughly four estimated compiler slots per independent build.
-# Allow any single build to use the whole CPU budget when others are idle.
-max_jobs=$((parallelism / 4))
-if (( max_jobs < 1 )); then
-  max_jobs=1
-fi
+# Let Nix schedule independent builds automatically. The kernel-enforced
+# CPU affinity and memory limits below still protect the desktop.
+max_jobs=auto
 cores=$cpu_budget
 
-readonly total reserved cpu_budget allowed_cpus parallelism max_jobs cores available
+readonly total reserved cpu_budget allowed_cpus max_jobs cores available
 
 # Kernel-enforced resource constraints.
 properties=(
@@ -95,7 +75,7 @@ Commands:
 
 Resource policy:
   - Reserve up to two logical CPUs for the system.
-  - Scale independent builds according to available memory.
+  - Let Nix automatically schedule parallel builds without a custom job cap.
   - Let each build use idle CPUs within the shared CPU limit.
   - Prioritize interactive applications.
   - Throttle memory usage before excessive memory pressure.
@@ -109,7 +89,7 @@ show_limits() {
     "  Reserved threads:  $reserved" \
     "  Build threads:     $cpu_budget" \
     "  Allowed CPUs:      $allowed_cpus" \
-    "  Parallel builds:   $max_jobs" \
+    "  Parallel builds:   $max_jobs (Nix CPU-based scheduling)" \
     "  Cores per build:   $cores" \
     "  Shared CPU limit:  $cpu_budget logical CPUs" \
     "  Available RAM:     $((available / 1024 / 1024)) MiB" \
