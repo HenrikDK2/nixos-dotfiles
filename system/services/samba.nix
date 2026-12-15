@@ -2,11 +2,11 @@
 
 let
   shareAccounts = lib.filterAttrs (_: account: account.smb.enable) config.accounts;
-  hasShares = shareAccounts != { };
+  hosting = shareAccounts != { };
   sharePath = name: "${config.users.users.${name}.home}/Shared";
 in
 {
-  services.samba = lib.mkIf hasShares {
+  services.samba = lib.mkIf hosting {
     enable = true;
     openFirewall = false;
     nmbd.enable = false;
@@ -19,6 +19,7 @@ in
         "server min protocol" = "SMB2_02";
         "smb ports" = "445";
         "map to guest" = "Never";
+        "usershare max shares" = 0;
         "restrict anonymous" = 2;
         "access based share enum" = true;
         "load printers" = false;
@@ -26,19 +27,7 @@ in
         "printing" = "bsd";
         "printcap name" = "/dev/null";
       };
-    } // lib.mapAttrs' (name: _: lib.nameValuePair "${name}-shared" {
-      path = sharePath name;
-      browseable = true;
-      "read only" = false;
-      "guest ok" = false;
-      "valid users" = name;
-      "create mask" = "0600";
-      "force create mode" = "0600";
-      "directory mask" = "0700";
-      "force directory mode" = "0700";
-      "follow symlinks" = false;
-      "wide links" = false;
-    }) shareAccounts;
+    };
   };
 
   systemd.tmpfiles.settings."10-samba-shares" = lib.mapAttrs'
@@ -58,11 +47,11 @@ in
     discovery = true;
     openFirewall = false;
     extraOptions = [ "--shortlog" "--source-port=37020" ]
-      ++ lib.optional (!hasShares) "--no-host";
+      ++ lib.optional (!hosting) "--no-host";
   };
 
   networking.firewall = {
-    allowedTCPPorts = lib.optionals hasShares [ 445 5357 ];
+    allowedTCPPorts = lib.optionals hosting [ 445 5357 ];
     # Fix the discovery reply port so multicast probes can receive unicast
     # replies through the stateful firewall.
     allowedUDPPorts = [ 3702 37020 ];
@@ -87,7 +76,7 @@ in
       disable-publishing = false;
       publish-addresses = true;
     };
-    extraServiceFiles = lib.optionalAttrs hasShares {
+    extraServiceFiles = lib.optionalAttrs hosting {
       smb = ''
         <?xml version="1.0" standalone='no'?>
         <!DOCTYPE service-group SYSTEM "avahi-service.dtd">

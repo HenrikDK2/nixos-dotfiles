@@ -115,20 +115,15 @@ ZeroTier is disabled by default for new accounts. Enabled accounts share one sys
 
 In Stilra, open **Files → Network** to browse shared folders on your LAN or ZeroTier network. You can also enter an address directly, such as `smb://nixos.local/henrik-shared`.
 
-To share a user's own `Shared` folder, enable SMB in `configuration.nix`:
+Enable the SMB server for this account in `configuration.nix` to create a private `~/Shared` folder. This does not publish any folders automatically.
 
 ```nix
 accounts.henrik.smb.enable = true;
 ```
 
-Apply the configuration and create a separate SMB password:
+Run `nix-switch` to remove the old static export. The folder and its files stay in place. New connections to the old address will be interrupted until you share it again.
 
-```bash
-nix-switch
-sudo smbpasswd -a henrik
-```
-
-For this account, the shared folder is `~/Shared` and the share name is `henrik-shared`. Connect with the username `henrik` and the SMB password.
+In Files, right-click `~/Shared` and choose **Share on network…**. To restore the previous access, use `henrik-shared` and give only `henrik` read and write access. Approve the change as an administrator. Keep your existing SMB password or set one in Files. Use **Manage sharing…** to change access or stop sharing.
 
 | Client | Address |
 | --- | --- |

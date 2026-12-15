@@ -26,7 +26,7 @@ in
           name = nullOr lib.types.str;
           email = nullOr lib.types.str;
         };
-        smb.enable = lib.mkEnableOption "an authenticated SMB share for this account's Shared folder";
+        smb.enable = lib.mkEnableOption "the SMB server and a private Shared folder for this account";
         zerotier = {
           enable = lib.mkEnableOption "the system-wide ZeroTier service for this account";
           networks = lib.mkOption {

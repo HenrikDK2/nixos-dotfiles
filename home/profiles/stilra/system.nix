@@ -13,6 +13,7 @@
     systemd.services.gameboost.environment.GAMEBOOST_DESKTOP = "stilra";
 
     programs.stilra.enable = true;
+    programs.stilra.sambaAdmin.enable = config.services.samba.enable;
     services.stilra.greeter.enable = true;
     services.displayManager.defaultSession = "stilra";
 
