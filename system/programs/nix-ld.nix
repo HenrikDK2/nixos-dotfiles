@@ -7,6 +7,7 @@ let
     glib
     zlib
     zstd
+    elfutils
     openssl
     curl
     expat
@@ -37,6 +38,7 @@ let
     # X11 / Xwayland
     libx11
     libxcb
+    libxcb-keysyms
     libxcursor
     libxi
     libxext
@@ -55,6 +57,15 @@ let
     nss
     nspr
   ];
+
+  # Binaries built outside Nix against the Nix glibc ignore nix-ld, and their
+  # dlopen() calls only find libraries through LD_LIBRARY_PATH. That variable
+  # overrides every app's own RUNPATH (it broke Firefox's bundled NSS), so
+  # nix-ld-run sets it per launch, only for such a binary (see the source).
+  nix-ld-run = pkgs.runCommandCC "nix-ld-run" { buildInputs = [ pkgs.glibc.static ]; } ''
+    mkdir -p $out/bin
+    $CC -O2 -static -s -o $out/bin/nix-ld-run ${./files/nix-ld-run.c}
+  '';
 in
 {
   # Foreign Linux binaries
@@ -87,7 +98,11 @@ in
     wayland-scanner
     wayland-protocols
 
-    # FHS compatibility fallback
-    steam-run
+    nix-ld-run
+
+    # Found by apps that scan $XDG_DATA_DIRS/fonts
+    dejavu_fonts
   ];
+
+  environment.pathsToLink = [ "/share/fonts" ];
 }
