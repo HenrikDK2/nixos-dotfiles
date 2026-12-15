@@ -39,10 +39,16 @@ while read -r key value _; do
   fi
 done < /proc/meminfo
 
-# Let Nix schedule independent builds automatically. The kernel-enforced
-# CPU affinity and memory limits below still protect the desktop.
-max_jobs=auto
-cores=$cpu_budget
+# Budget 2 GiB per compiler worker after leaving 4 GiB available.
+# Keep at least one worker even when MemAvailable is unavailable.
+workers=$(( (available / 1024 / 1024 - 4096) / 2048 ))
+if (( workers < 1 )); then workers=1; fi
+if (( workers > cpu_budget )); then workers=$cpu_budget; fi
+if (( workers > 6 )); then workers=6; fi
+
+max_jobs=1
+if (( workers >= 4 )); then max_jobs=2; fi
+cores=$((workers / max_jobs))
 
 readonly total reserved cpu_budget allowed_cpus max_jobs cores available
 
@@ -75,8 +81,7 @@ Commands:
 
 Resource policy:
   - Reserve up to two logical CPUs for the system.
-  - Let Nix automatically schedule parallel builds without a custom job cap.
-  - Let each build use idle CPUs within the shared CPU limit.
+  - Share up to six workers across at most two builds based on available RAM.
   - Prioritize interactive applications.
   - Throttle memory usage before excessive memory pressure.
 EOF
@@ -87,9 +92,9 @@ show_limits() {
     "nix-limited: Resource budget" \
     "  CPU threads:       $total" \
     "  Reserved threads:  $reserved" \
-    "  Build threads:     $cpu_budget" \
+    "  Worker target:     $((max_jobs * cores))" \
     "  Allowed CPUs:      $allowed_cpus" \
-    "  Parallel builds:   $max_jobs (Nix CPU-based scheduling)" \
+    "  Parallel builds:   $max_jobs" \
     "  Cores per build:   $cores" \
     "  Shared CPU limit:  $cpu_budget logical CPUs" \
     "  Available RAM:     $((available / 1024 / 1024)) MiB" \
