@@ -17,8 +17,8 @@
 
     zerotier = {
       enable = true;
+      autoStart = false;
       networks = [ "f3797ba7a838c412" ];
     };
   };
 }
-

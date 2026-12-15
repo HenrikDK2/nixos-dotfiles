@@ -6,6 +6,8 @@ let
 
   zerotierAccounts = lib.filter (a: a.zerotier.enable) (lib.attrValues config.accounts);
 
+  zerotierAutoStart = lib.any (a: a.zerotier.autoStart) zerotierAccounts;
+
   nullOr = type: lib.mkOption { type = lib.types.nullOr type; default = null; };
 in
 {
@@ -29,6 +31,14 @@ in
         smb.enable = lib.mkEnableOption "the SMB server and a private Shared folder for this account";
         zerotier = {
           enable = lib.mkEnableOption "the system-wide ZeroTier service for this account";
+          autoStart = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = ''
+              Start ZeroTier at boot. When false for every ZeroTier account, it stays installed
+              but must be started manually with `systemctl start zerotierone`.
+            '';
+          };
           networks = lib.mkOption {
             type = lib.types.listOf (lib.types.strMatching "[0-9a-fA-F]{16}");
             default = [ ];
@@ -86,7 +96,10 @@ in
           [ "$(readlink -f "''${XDG_STATE_HOME:-$HOME/.local/state}/home-manager/gcroots/current-home" 2>/dev/null)" != ${user.home.activationPackage} ]
         ''}";
       })
-      config.home-manager.users;
+      config.home-manager.users
+    // lib.optionalAttrs (zerotierAccounts != [ ] && !zerotierAutoStart) {
+      zerotierone.wantedBy = lib.mkForce [ ];
+    };
   };
 }
 
