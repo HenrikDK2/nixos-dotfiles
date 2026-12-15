@@ -29,25 +29,35 @@ build_cpus=("${cpus[@]:reserved}")
 cpu_budget="${#build_cpus[@]}"
 allowed_cpus="$(IFS=,; echo "${build_cpus[*]}")"
 
-# Determine currently available memory.
+# Recalculate at launch. /proc/meminfo reports KiB.
 available=0
-
+ram=0
 while read -r key value _; do
-  if [[ "$key" == "MemAvailable:" ]]; then
-    available=$((value * 1024))
-    break
-  fi
+  case "$key" in
+    MemTotal:) ram=$((value * 1024)) ;;
+    MemAvailable:) available=$((value * 1024)) ;;
+  esac
 done < /proc/meminfo
 
-# Budget 2 GiB per compiler worker after leaving 4 GiB available.
-# Keep at least one worker even when MemAvailable is unavailable.
-workers=$(( (available / 1024 / 1024 - 4096) / 2048 ))
+# Leave a quarter of RAM available and stay below builds.slice MemoryHigh.
+# These are scheduling estimates, not hard limits on individual compilers.
+reserve_mib=$((ram / 1024 / 1024 / 4))
+budget_mib=$((available / 1024 / 1024 - reserve_mib))
+ceiling_mib=$((ram / 1024 / 1024 * 60 / 100))
+if (( budget_mib > ceiling_mib )); then budget_mib=$ceiling_mib; fi
+
+# Estimate 1.5 GiB per worker. Fall back to one if memory data is missing.
+workers=$((budget_mib / 1536))
 if (( workers < 1 )); then workers=1; fi
 if (( workers > cpu_budget )); then workers=$cpu_budget; fi
-if (( workers > 6 )); then workers=6; fi
 
+# Favor two builds from four workers, adding jobs on larger machines.
+# Round down so jobs * cores never exceeds the shared budget.
 max_jobs=1
-if (( workers >= 4 )); then max_jobs=2; fi
+if (( workers >= 4 )); then
+  max_jobs=$(( (workers + 5) / 6 ))
+  if (( max_jobs < 2 )); then max_jobs=2; fi
+fi
 cores=$((workers / max_jobs))
 
 readonly total reserved cpu_budget allowed_cpus max_jobs cores available
@@ -81,7 +91,7 @@ Commands:
 
 Resource policy:
   - Reserve up to two logical CPUs for the system.
-  - Share up to six workers across at most two builds based on available RAM.
+  - Size parallel builds using online CPUs, total RAM and available RAM.
   - Prioritize interactive applications.
   - Throttle memory usage before excessive memory pressure.
 EOF
@@ -97,6 +107,8 @@ show_limits() {
     "  Parallel builds:   $max_jobs" \
     "  Cores per build:   $cores" \
     "  Shared CPU limit:  $cpu_budget logical CPUs" \
+    "  Total RAM:         $((ram / 1024 / 1024)) MiB" \
+    "  RAM reserve goal:  $reserve_mib MiB" \
     "  Available RAM:     $((available / 1024 / 1024)) MiB" \
     "  Memory soft limit: $memory_high" \
     "  Memory hard limit: $memory_max" \
