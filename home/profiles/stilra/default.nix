@@ -88,6 +88,8 @@ in
   programs.stilra = {
     enable = true;
 
+    sambaAdmin.enable = true;
+
     keyboardOnlyRecorders = [ "discord" ];
     globalShortcuts.discord.discord-push-to-mute = {
       key = "Mouse5";
