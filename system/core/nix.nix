@@ -12,6 +12,8 @@
     ];
   };
 
+  services.userdbd.silenceHighSystemUsers = true;
+
   systemd.services.logrotate.startAt = lib.mkForce "daily";
   systemd.timers.logrotate.timerConfig = {
     Persistent = true;
