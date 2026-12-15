@@ -171,11 +171,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1797024251,
-        "narHash": "sha256-xAEEzGwcA8fmOi+Ru9FYV3NxOk5dY4TaR9F99weRPB4=",
-        "rev": "5845f98838c97f955775009bea141c8e442b692c",
+        "lastModified": 1797227151,
+        "narHash": "sha256-g8j9RXxHh1L5Nvp7Q7V07oafn6sMLEWa6K3mtCr4xmE=",
+        "rev": "72a34294124e3cd4456561593ca31c92dfe2faa2",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1140914.5845f98838c9/nixexprs.tar.zst"
+        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1142437.72a34294124e/nixexprs.tar.zst"
       },
       "original": {
         "type": "tarball",
@@ -304,11 +304,11 @@
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1797327514,
-        "narHash": "sha256-vMh0DiJsg39l3by7Cc12hmhN2hIMMj8rgIVv8QME4iM=",
+        "lastModified": 1797358709,
+        "narHash": "sha256-oqjwMyfZp7WldXCN/XlU8q6A0sAENyZ184O21P3ktKw=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "8ea0ed721ba287027b3a134ae20f759e709be3fc",
+        "rev": "54c5012ee900f9ca03dab0a7f11f4d5086d12d63",
         "type": "github"
       },
       "original": {

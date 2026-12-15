@@ -16,7 +16,6 @@ in
       global = {
         security = "user";
         "server role" = "standalone server";
-        "server min protocol" = "SMB2_02";
         "smb ports" = "445";
         "map to guest" = "Never";
         "usershare max shares" = 0;
