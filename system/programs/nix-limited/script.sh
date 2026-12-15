@@ -43,7 +43,7 @@ done < /proc/meminfo
 # These are scheduling estimates, not hard limits on individual compilers.
 reserve_mib=$((ram / 1024 / 1024 / 4))
 budget_mib=$((available / 1024 / 1024 - reserve_mib))
-ceiling_mib=$((ram / 1024 / 1024 * 60 / 100))
+ceiling_mib=$((ram * 60 / 100 / 1024 / 1024))
 if (( budget_mib > ceiling_mib )); then budget_mib=$ceiling_mib; fi
 
 # Estimate 1.5 GiB per worker. Fall back to one if memory data is missing.
