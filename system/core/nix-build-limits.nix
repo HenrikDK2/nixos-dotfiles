@@ -2,9 +2,9 @@
 
 {
   nix.settings = {
-    # Use Nix automatic parallelism; builds.slice enforces CPU affinity.
-    max-jobs = "auto";
-    cores = 0;
+    # Conservative defaults for direct builds and unattended upgrades.
+    max-jobs = 2;
+    cores = 3;
   };
 
   nix.daemonCPUSchedPolicy = "batch";
