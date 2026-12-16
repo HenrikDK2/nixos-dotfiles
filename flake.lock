@@ -123,11 +123,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797431788,
-        "narHash": "sha256-X+RQOS9zuCJ7KznektYI0xPBSVQE7aUDTDK57thyEZY=",
+        "lastModified": 1797442273,
+        "narHash": "sha256-Lz7AaHzzOtuymF9CGuiiZnqSI5fh76YOBNAflkGdtA0=",
         "owner": "HenrikDK2",
         "repo": "nixos-x86-64-v3-repo",
-        "rev": "15983ea63c4894649b906056fd8992c735ece3a1",
+        "rev": "5fc4825dbbd34724e256ae749a411f0ca3f0d356",
         "type": "github"
       },
       "original": {
@@ -321,11 +321,11 @@
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1797440660,
-        "narHash": "sha256-yiSQmYQFkkLHo2FSDEBAH17woaKszYLuUSLBVYrxlmU=",
+        "lastModified": 1797442206,
+        "narHash": "sha256-ZgnFLErqet7wXPFHWZL1I+LIvNQ2s4tfVEAgLgY0MKc=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "c74cb786e8a6970235b4c4501f5def9dfcebbbca",
+        "rev": "c4e5de0e792ab0d7378cd2f7cdb4730f4bc4f556",
         "type": "github"
       },
       "original": {
