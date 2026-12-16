@@ -64,9 +64,11 @@
   systemd.services.post-boot.enable = false;
   systemd.services.linger-users.enable = false;
 
-  services.scx = lib.mkIf config.host.scx.enable {
+  # Opt-in; nixpkgs replaced services.scx with scx-loader. Both packages are
+  # on cache.nixos.org.
+  services.scx-loader = lib.mkIf config.host.scx.enable {
     enable = true;
-    inherit (config.host.scx) scheduler;
+    config.default_sched = config.host.scx.scheduler;
   };
 
   # A oneshot instead of powerManagement.cpuFreqGovernor, which builds cpupower from the CachyOS kernel source.

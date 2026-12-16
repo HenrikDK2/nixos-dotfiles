@@ -67,7 +67,7 @@ in
       scheduler = mkOption {
         type = types.str;
         default = "scx_lavd";
-        description = "sched_ext scheduler to run, see services.scx.scheduler.";
+        description = "sched_ext scheduler scx_loader starts (services.scx-loader.config.default_sched).";
       };
     };
   };
