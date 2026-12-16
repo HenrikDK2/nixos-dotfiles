@@ -18,9 +18,7 @@
     },
     "flake-parts": {
       "inputs": {
-        "nixpkgs-lib": [
-          "nixpkgs"
-        ]
+        "nixpkgs-lib": "nixpkgs-lib"
       },
       "locked": {
         "lastModified": 1796169493,
@@ -43,11 +41,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797319809,
-        "narHash": "sha256-T/W6s4fheYYbXMl5tEBDze285vLfC+EenwV7xyW8bRU=",
+        "lastModified": 1797414674,
+        "narHash": "sha256-thQ5ByiHf5zinfMJowaRq2KdJ9BIi/bqYUQ6l2/ZwkY=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "e2161c597c8ffcb518c28dd47bbd16db28a7cc9c",
+        "rev": "e101d9a9c6366e12006d2e540d8491b6396fe568",
         "type": "github"
       },
       "original": {
@@ -102,11 +100,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1797232957,
-        "narHash": "sha256-aVvBHSNFqc5Ggk5usLnYr8c6/yUx3BW1ckhZNSoGUcs=",
+        "lastModified": 1797409110,
+        "narHash": "sha256-o1H1L9sKcHxlTLM8GECD3ci7nsAMYrZZiK3UVTdt4iU=",
         "owner": "xddxdd",
         "repo": "nix-cachyos-kernel",
-        "rev": "bd6bee82c917133a4992ed83e11306806a46a274",
+        "rev": "2257cdc2ae2709a6eb4f4c1cb00519b80ee6a8b6",
         "type": "github"
       },
       "original": {
@@ -119,16 +117,15 @@
       "inputs": {
         "lookapp": "lookapp",
         "nix-cachyos-kernel": "nix-cachyos-kernel",
-        "nixpkgs": [
-          "nixpkgs"
-        ]
+        "nixpkgs": "nixpkgs_3",
+        "stilra": "stilra"
       },
       "locked": {
-        "lastModified": 1797311829,
-        "narHash": "sha256-05eq0aqmYjFCkccu4TlBSyIISdzXZCbTyA8Nb/lwEOc=",
+        "lastModified": 1797431788,
+        "narHash": "sha256-X+RQOS9zuCJ7KznektYI0xPBSVQE7aUDTDK57thyEZY=",
         "owner": "HenrikDK2",
         "repo": "nixos-x86-64-v3-repo",
-        "rev": "e9ecc99669135272d934bce7ee51d63d4591a524",
+        "rev": "15983ea63c4894649b906056fd8992c735ece3a1",
         "type": "github"
       },
       "original": {
@@ -153,13 +150,28 @@
         "type": "github"
       }
     },
+    "nixpkgs-lib": {
+      "locked": {
+        "lastModified": 1795928076,
+        "narHash": "sha256-2/n+aJ69nHqhMh3//zNOzohEu5bI29vtIhtXQ6Cns3M=",
+        "owner": "nix-community",
+        "repo": "nixpkgs.lib",
+        "rev": "052e13f3a0d2defdd6ac5024c21fc127d1da09ee",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "nixpkgs.lib",
+        "type": "github"
+      }
+    },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1797167217,
-        "narHash": "sha256-SLqFLjIXIVGZqYQIufJX9RZ37xT6YQOW2HhmAkyE2RE=",
+        "lastModified": 1797374197,
+        "narHash": "sha256-7pW1Susf0i9cws/FI+EnQHUTZ3ESSM0Xhw6TGPZn5sk=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "3584e7fe41e00d8de92772dde2fd18ea69eb3696",
+        "rev": "769f2ab92916da6447ebc1c8568d247cf60b6dc9",
         "type": "github"
       },
       "original": {
@@ -171,11 +183,11 @@
     },
     "nixpkgs_3": {
       "locked": {
-        "lastModified": 1797227151,
-        "narHash": "sha256-g8j9RXxHh1L5Nvp7Q7V07oafn6sMLEWa6K3mtCr4xmE=",
-        "rev": "72a34294124e3cd4456561593ca31c92dfe2faa2",
+        "lastModified": 1797314405,
+        "narHash": "sha256-rrESBejJ76eo7ISTjkVgk3qG+mdCPpFF0JBjiuhNygU=",
+        "rev": "082643466abda56ec087bdb1279e1e1777d9c5ca",
         "type": "tarball",
-        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1142437.72a34294124e/nixexprs.tar.zst"
+        "url": "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1143038.082643466abd/nixexprs.tar.zst"
       },
       "original": {
         "type": "tarball",
@@ -225,9 +237,15 @@
       "inputs": {
         "home-manager": "home-manager",
         "nixos-x86-64-v3-repo": "nixos-x86-64-v3-repo",
-        "nixpkgs": "nixpkgs_3",
+        "nixpkgs": [
+          "nixos-x86-64-v3-repo",
+          "nixpkgs"
+        ],
         "plasma-manager": "plasma-manager",
-        "stilra": "stilra"
+        "stilra": [
+          "nixos-x86-64-v3-repo",
+          "stilra"
+        ]
       }
     },
     "rust-overlay": {
@@ -255,6 +273,7 @@
     "rust-overlay_2": {
       "inputs": {
         "nixpkgs": [
+          "nixos-x86-64-v3-repo",
           "stilra",
           "lookapp",
           "nixpkgs"
@@ -277,6 +296,7 @@
     "rust-overlay_3": {
       "inputs": {
         "nixpkgs": [
+          "nixos-x86-64-v3-repo",
           "stilra",
           "nixpkgs"
         ]
@@ -299,6 +319,7 @@
       "inputs": {
         "lookapp": "lookapp_2",
         "nixpkgs": [
+          "nixos-x86-64-v3-repo",
           "nixpkgs"
         ],
         "rust-overlay": "rust-overlay_3"
