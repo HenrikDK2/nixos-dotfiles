@@ -95,6 +95,8 @@ in
 
   system.checks = [ patternsCheck ];
 
+  cache.packages.gameboost = { package = gameboost; own = true; };
+
   systemd.services."user@".serviceConfig.LimitNICE = "-11";
 
   environment.systemPackages = [

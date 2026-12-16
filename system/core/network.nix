@@ -1,7 +1,7 @@
-{ pkgs, lib, ... }:
+{ config, pkgs, lib, ... }:
 
 {
-  networking.hostName = "nixos";
+  networking.hostName = config.host.name;
 
   networking.nftables.enable = true;
 

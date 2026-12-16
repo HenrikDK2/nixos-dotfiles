@@ -6,7 +6,7 @@
   services.upower.enable = config.powerManagement.enable;
   programs.dconf.enable = true;
   systemd.defaultUnit = "graphical.target";
-  hardware.bluetooth.enable = lib.mkOverride 900 false;
+  hardware.bluetooth.enable = lib.mkOverride 900 config.host.bluetooth;
 
   systemd.user.services.xdg-document-portal.enable = false;
 

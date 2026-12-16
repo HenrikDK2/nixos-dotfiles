@@ -1,4 +1,4 @@
-{ ... }:
+{ config, lib, ... }:
 
 {
   services = {
@@ -14,6 +14,7 @@
       wireplumber.extraConfig."90-trim-monitors"."wireplumber.profiles".main = {
         "monitor.libcamera" = "disabled";
         "monitor.alsa-midi" = "disabled";
+      } // lib.optionalAttrs (!config.host.bluetooth) {
         "hardware.bluetooth" = "disabled";
       };
 

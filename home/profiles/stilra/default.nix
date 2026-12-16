@@ -1,4 +1,4 @@
-{ config, inputs, lib, pkgs, ... }:
+{ config, osConfig, inputs, lib, pkgs, ... }:
 
 let
   tile = slot: {
@@ -101,7 +101,7 @@ in
       "app Steam" = tile 3;
 
       gaps = { inner = 0; outer = 0; };
-      output.scale = 1.15;
+      output.scale = osConfig.host.displayScale;
       terminal = "alacritty";
       launcher = "stilra-seek";
       keyboard-layouts = [ "dk" ];

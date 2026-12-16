@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 {
   environment.systemPackages = with pkgs; [
@@ -6,11 +6,12 @@
     hdparm
   ];
 
-  services.udev.extraRules = ''
+  services.udev.extraRules = lib.optionalString (config.host.formFactor == "desktop") ''
     # SATA link power management and no HDD standby or head parking
     ACTION=="add", SUBSYSTEM=="scsi_host", KERNEL=="host*", ATTR{link_power_management_policy}=="*", ATTR{link_power_management_policy}="max_performance"
     ACTION=="add", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTRS{id/bus}=="ata", RUN+="${pkgs.hdparm}/bin/hdparm -B 254 -S 0 /dev/%k"
 
+  '' + ''
     # Each write is skipped when the disk already has that scheduler: the
     # kernel freezes the queue on every write, even an unchanged one.
     ACTION=="add|change", KERNEL=="sd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}!="*[[]bfq[]]*", ATTR{queue/scheduler}="bfq"

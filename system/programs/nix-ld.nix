@@ -80,6 +80,8 @@ in
     binfmt = true;
   };
 
+  cache.packages.nix-ld-run = { package = nix-ld-run; own = true; };
+
   # Common development and compilation tools
   environment.systemPackages = with pkgs; [
     gcc

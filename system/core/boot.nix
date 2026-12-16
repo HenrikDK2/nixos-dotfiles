@@ -1,5 +1,5 @@
 
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 {
   boot.kernelPackages = pkgs.linux-cachyos-latest-lto-x86_64-v3;
@@ -34,9 +34,10 @@
     "libahci.ignore_sss=1"
   ];
 
-  boot.blacklistedKernelModules = [
+  boot.blacklistedKernelModules = lib.optionals (!config.host.bluetooth) [
     "btusb"
     "bluetooth"
+  ] ++ [
     "iTCO_wdt"
     "iTCO_vendor_support"
     "sp5100_tco"
@@ -56,8 +57,13 @@
   systemd.services.post-boot.enable = false;
   systemd.services.linger-users.enable = false;
 
+  services.scx = lib.mkIf config.host.scx.enable {
+    enable = true;
+    inherit (config.host.scx) scheduler;
+  };
+
   # A oneshot instead of powerManagement.cpuFreqGovernor, which builds cpupower from the CachyOS kernel source.
-  systemd.services.cpu-governor = {
+  systemd.services.cpu-governor = lib.mkIf (config.host.formFactor == "desktop") {
     description = "CPU frequency governor: performance";
     wantedBy = [ "multi-user.target" ];
     after = [ "systemd-modules-load.service" ];

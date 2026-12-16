@@ -1,5 +1,8 @@
 # Resource-aware Nix builds that prioritize desktop responsiveness.
 
+readonly flake="@flake@"
+readonly host="@host@"
+
 readonly memory_high="70%"
 readonly memory_max="85%"
 readonly memory_swap="2G"
@@ -116,7 +119,15 @@ show_limits() {
     "  Scheduling:        background priority"
 }
 
+# Advisory: warn about derivations no binary cache has, then build anyway.
+cache_preflight() {
+  nix-cache-miss --local --warn-only "$@" || true
+}
+
 cmd_build() {
+  # The trailing "." is only used when no installable was given, as in nix build.
+  cache_preflight "$@" .
+
   exec systemd-run --user \
     "${limits[@]}" \
     --description="Resource-aware Nix build" \
@@ -138,6 +149,8 @@ cmd_switch() {
   local rebuild
   rebuild="$(command -v nixos-rebuild)"
 
+  cache_preflight --flake "$flake" --host "$host" "$@"
+
   # Ensure daemon-side limits are active before building.
   sudo systemctl set-property --runtime \
     builds.slice \
@@ -154,7 +167,7 @@ cmd_switch() {
     "$rebuild" switch --sudo \
     --impure \
     --no-reexec \
-    --flake "$HOME/nixos#nixos" \
+    --flake "$flake#$host" \
     "$@" \
     --max-jobs "$max_jobs" \
     --cores "$cores"

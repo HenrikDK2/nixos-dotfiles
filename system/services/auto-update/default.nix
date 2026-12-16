@@ -1,18 +1,27 @@
 { config, lib, pkgs, inputs, ... }:
 
 let
-  flakeUser = "henrik";
-  flakeDir = "${config.users.users.${flakeUser}.home}/nixos";
+  flakeUser = config.host.primaryUser;
+  flakeDir = config.host.flakeDir;
+  hostName = config.host.name;
 
   stamp = "/var/lib/generation-stamp";
 
   upgradeGate = pkgs.writeShellApplication {
     name = "nixos-upgrade-gate";
     bashOptions = [ ];
-    runtimeInputs = [ pkgs.coreutils pkgs.diffutils config.nix.package pkgs.git pkgs.systemd pkgs.util-linux ];
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.diffutils
+      config.nix.package
+      pkgs.git
+      pkgs.systemd
+      pkgs.util-linux
+      config.system.build.nix-cache-miss
+    ];
     text = builtins.replaceStrings
-      [ "@flakeDir@" "@flakeUser@" ]
-      [ flakeDir flakeUser ]
+      [ "@flakeDir@" "@flakeUser@" "@hostName@" ]
+      [ flakeDir flakeUser hostName ]
       (builtins.readFile ./main.sh);
   };
 in
@@ -20,7 +29,7 @@ in
   system.autoUpgrade = {
     enable = true;
     operation = "boot";
-    flake = "${flakeDir}#nixos";
+    flake = "${flakeDir}#${hostName}";
     allowReboot = false;
     upgrade = false;
 
@@ -32,7 +41,7 @@ in
   systemd.services.nixos-upgrade.startAt = lib.mkForce [ ];
   systemd.timers.nixos-upgrade = {
     wantedBy = [ "timers.target" ];
-    timerConfig.OnBootSec = "10min";
+    timerConfig.OnBootSec = "30min";
   };
 
   systemd.services.nixos-upgrade = {
@@ -47,11 +56,13 @@ in
       runuser -u ${lib.escapeShellArg flakeUser} -- nix build \
         --impure --refresh -L \
         --out-link "$build_dir/result" \
-        "${flakeDir}#nixosConfigurations.nixos.config.system.build.toplevel"
+        "${flakeDir}#nixosConfigurations.${hostName}.config.system.build.toplevel"
 
       system="$(runuser -u ${lib.escapeShellArg flakeUser} -- readlink -f -- "$build_dir/result")"
       ${lib.getExe config.system.build.nixos-rebuild} boot --no-reexec --store-path "$system"
     '';
+
+    unitConfig.ConditionACPower = lib.mkIf (config.host.formFactor == "laptop") true;
 
     serviceConfig = {
       Slice = "background.slice";

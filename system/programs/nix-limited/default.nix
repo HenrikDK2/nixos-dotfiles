@@ -10,9 +10,13 @@ let
       pkgs.systemd
       pkgs.util-linux
       pkgs.gnugrep
+      config.system.build.nix-cache-miss
     ];
 
-    text = builtins.readFile ./script.sh;
+    text = builtins.replaceStrings
+      [ "@flake@" "@host@" ]
+      [ config.host.flakeDir config.host.name ]
+      (builtins.readFile ./script.sh);
   };
 in
 {

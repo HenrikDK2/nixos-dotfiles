@@ -67,6 +67,11 @@ if read -r gate_created _ 2>/dev/null < "$gate_stamp"; then
 fi
 
 # ---------- Update flake (only reached when an upgrade is due) ----------
+# Keep the lock as it was, to put it back if the update can't be used yet.
+gate_lock_backup="$("${as_flake_user[@]}" mktemp)"
+trap 'rm -f "$gate_lock_backup"' EXIT
+"${as_flake_user[@]}" cp -- "$flake/flake.lock" "$gate_lock_backup"
+
 if ! "${as_flake_user[@]}" nix flake update --flake "$flake"; then
   echo "flake update failed; retrying in an hour."
   exit 255
@@ -78,6 +83,16 @@ fi
 if cmp -s "$flake/flake.lock" /var/lib/nixos-upgrade.lock; then
   echo "Inputs unchanged since the last upgrade; skipping."
   schedule_check $((EPOCHSECONDS + gate_min_age))
+  exit 1
+fi
+
+# ---------- Everything non-trivial must come from a binary cache ----------
+# Nobody is there to decide whether compiling locally is worth it: wait
+# until CI has published the missing packages (checked hourly).
+if ! "${as_flake_user[@]}" nix-cache-miss --local --flake "$flake" --host "@hostName@"; then
+  "${as_flake_user[@]}" cp -- "$gate_lock_backup" "$flake/flake.lock"
+  schedule_check $((EPOCHSECONDS + 3600))
+  echo "Some packages are not in a binary cache yet; retrying in an hour."
   exit 1
 fi
 

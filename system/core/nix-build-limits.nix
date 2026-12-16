@@ -1,10 +1,10 @@
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 
 {
   nix.settings = {
     # Conservative defaults for direct builds and unattended upgrades.
     max-jobs = 2;
-    cores = 3;
+    cores = config.host.buildCores;
   };
 
   nix.daemonCPUSchedPolicy = "batch";

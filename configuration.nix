@@ -3,6 +3,16 @@
 {
   imports = importAll ./system;
 
+  host = {
+    name = "nixos";
+    primaryUser = "henrik";
+    gpus = [ "amd" ];
+    formFactor = "desktop";
+    bluetooth = false;
+    displayScale = 1.15;
+    buildCores = 6;
+  };
+
   accounts.henrik = {
     profile = "stilra";
     initialPassword = "1234";
