@@ -12,5 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check the Bash source used by writeShellApplication
-        run: shellcheck --shell=bash --severity=info system/programs/nix-limited/script.sh
+      - name: Check the Bash sources used by writeShellApplication
+        run: |
+          shellcheck --shell=bash --severity=info \
+            system/programs/nix-limited/script.sh \
+            system/programs/nix-cache-miss/script.sh \
+            system/services/auto-update/main.sh
+      - name: Check the CI scripts
+        run: shellcheck --severity=info .github/scripts/*.sh

@@ -1,0 +1,52 @@
+name: Cache packages
+
+# Builds what a switch to this configuration would otherwise compile and
+# pushes the redistributable part to the nixos-x86-64-v3-repo Cachix cache
+# (.github/scripts/cache-push.sh). Red when anything non-trivial would still
+# be compiled locally, except the documented exceptions in nix-cache-miss.
+# Mesa, the kernel and Stilra come from HenrikDK2/nixos-x86-64-v3-repo's CI.
+#
+# Needs the repository secret CACHIX_AUTH_TOKEN (write access to the cache).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-packages
+  cancel-in-progress: true
+
+jobs:
+  cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure Cachix
+        uses: cachix/cachix-action@v17
+        with:
+          name: nixos-x86-64-v3-repo
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          # cache-push.sh decides what is uploaded.
+          skipPush: true
+
+      - name: Build and publish, then require a cache-only switch
+        run: bash .github/scripts/cache-push.sh
