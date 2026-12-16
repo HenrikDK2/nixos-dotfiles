@@ -3,7 +3,6 @@
 let
   shareAccounts = lib.filterAttrs (_: account: account.smb.enable) config.accounts;
   hosting = shareAccounts != { };
-  sharePath = name: "${config.users.users.${name}.home}/Shared";
 in
 {
   services.samba = lib.mkIf hosting {
@@ -28,16 +27,6 @@ in
       };
     };
   };
-
-  systemd.tmpfiles.settings."10-samba-shares" = lib.mapAttrs'
-    (name: _: lib.nameValuePair (sharePath name) {
-      d = {
-        user = name;
-        group = config.users.users.${name}.group;
-        mode = "0700";
-      };
-    })
-    shareAccounts;
 
   # Discover shares on every connected network, including ZeroTier, even when
   # this machine has no shared folders of its own.
