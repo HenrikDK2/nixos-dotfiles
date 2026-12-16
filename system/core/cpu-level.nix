@@ -5,9 +5,19 @@ let
   # switch to them on a CPU that would crash with illegal instructions.
   check-x86-64-v3 = pkgs.writeShellApplication {
     name = "check-x86-64-v3";
+    # Pre-switch checks run with an empty PATH: bring every tool the script calls.
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.gnugrep
+    ];
     text = ''
       cpuinfo="''${1:-/proc/cpuinfo}"
       read -r -a flags < <(grep -m1 '^flags' "$cpuinfo" | cut -d: -f2) || true
+
+      if (( ''${#flags[@]} == 0 )); then
+        echo "Could not read CPU flags from $cpuinfo." >&2
+        exit 1
+      fi
 
       missing=()
       for flag in avx2 bmi2 fma movbe; do
