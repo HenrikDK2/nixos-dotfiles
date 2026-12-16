@@ -10,6 +10,13 @@
       "nix-command"
       "flakes"
     ];
+
+    # 256 MiB instead of 64: large substitutions no longer stall on a full
+    # download buffer.
+    download-buffer-size = 268435456;
+
+    # Keep only outputs alive; derivations are re-created by evaluation.
+    keep-derivations = false;
   };
 
   services.userdbd.silenceHighSystemUsers = true;
