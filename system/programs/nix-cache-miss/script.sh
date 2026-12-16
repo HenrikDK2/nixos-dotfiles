@@ -7,16 +7,13 @@ readonly default_host="${NIX_CACHE_MISS_HOST:-nixos}"
 
 # Non-trivial derivations that are allowed to build locally. Each needs a
 # reason; keep this list short. Matched against the derivation name.
+# Everything redistributable is pushed by the dotfiles CI instead
+# (system/core/cache.nix).
 readonly exceptions=(
-  # Unfree: cache.nixos.org never builds these, and pushing them to the public
-  # Cachix cache would redistribute unfree software. The user decides.
-  '^unrar-[0-9]'
+  # Not redistributable: never pushed to the public cache.
   '^discord-unwrapped-[0-9]'
-  '^steam-unwrapped-[0-9]'
+  # CC-BY-NC-ND-4.0, not redistributable: compiled locally (C++).
   '^lsfg-vk-(ui-)?[0-9]'
-  # Free, but its closure contains the unfree castlabs-electron, which a
-  # Cachix push would upload with it.
-  '^tidal-hifi-[0-9]'
 )
 
 # A derivation is non-trivial when its builder gets a compiler: the C stdenv
@@ -24,6 +21,7 @@ readonly exceptions=(
 # input. Derivations marked preferLocalBuild or allowSubstitutes = false
 # (runCommandLocal, writeText, symlinkJoin, ...) and fixed-output fetches
 # are trivial.
+# shellcheck disable=SC2016 # jq program, not shell
 readonly classify='
   def compiler: test("^[a-z0-9]{32}-(stdenv-linux|(gcc|clang)-wrapper-[0-9][^-]*|rustc(-wrapper)?-[0-9][^-]*|cargo-[0-9][^-]*|go-[0-9][^-]*|ghc-[0-9][^-]*|zig-[0-9][^-]*|cmake-[0-9][^-]*|meson-[0-9][^-]*)\\.drv$");
   def flag($v): ($v | tostring) as $s | $s == "1" or $s == "true";
@@ -54,6 +52,8 @@ Options:
   --host NAME   NixOS configuration to check (default: this machine).
   --flake REF   Flake holding the configuration (default: the dotfiles).
   --warn-only   Print the findings as a warning and exit 0.
+  --porcelain   Print one line per compiled derivation to stdout, for
+                scripts: <drv path> TAB <name> TAB <miss|allowed>.
   -h, --help    Show this help.
 
 Exit status: 0 = nothing to compile, 1 = local compiles found,
@@ -63,6 +63,7 @@ EOF
 
 mode=cache
 warn_only=0
+porcelain=0
 host="$default_host"
 flake="$default_flake"
 installable=""
@@ -76,6 +77,7 @@ while (( $# > 0 )); do
     --cache) mode=cache ;;
     --local) mode=local ;;
     --warn-only) warn_only=1 ;;
+    --porcelain) porcelain=1 ;;
     --host) host="${2:?--host needs a name}"; shift ;;
     --flake) flake="${2:?--flake needs a flake reference}"; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -153,10 +155,17 @@ while IFS=$'\t' read -r path name why; do
   done
   if (( excepted )); then
     allowed+=("  $name ($why)")
+    (( porcelain )) && printf '%s\t%s\tallowed\n' "$path" "$name"
   else
     found+=("  $path"$'\n'"      $why")
+    (( porcelain )) && printf '%s\t%s\tmiss\n' "$path" "$name"
   fi
 done < "$tmp/missing"
+
+if (( porcelain )); then
+  (( ${#found[@]} == 0 || warn_only )) && exit 0
+  exit 1
+fi
 
 total="$(wc -l < "$tmp/built")"
 where="binary caches"
@@ -180,7 +189,7 @@ fi
 Wait for the CI that publishes them to Cachix before switching:
   - Mesa, the kernel and Stilra: "Update packages" in HenrikDK2/nixos-x86-64-v3-repo
     (promotes main once pushed; then run `nix flake update` here),
-  - everything else: "Cache" in HenrikDK2/nixos-dotfiles, after pushing this repository.
+  - everything else: "Cache packages" in HenrikDK2/nixos-dotfiles, after pushing this repository.
 EOF
 } >&2
 
