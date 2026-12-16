@@ -1,11 +1,19 @@
 {
   inputs = {
-    # nixpkgs and Stilra come from the package repo, which pins the channel
-    # tarball (nixpkgs-unstable) and Stilra. Its CI builds Mesa, the kernel and
-    # Stilra against exactly these, so they are substituted from Cachix.
+    # nixpkgs comes from the package repo, which pins the channel tarball
+    # (nixpkgs-unstable); its CI builds Mesa and the kernel against it, so they
+    # are substituted from Cachix. Stilra is tracked here, not through the
+    # package repo, so `nix flake update` takes the newest main and builds it
+    # locally with the package repo's x86-64-v3 tuning.
     nixpkgs.follows = "nixos-x86-64-v3-repo/nixpkgs";
-    stilra.follows = "nixos-x86-64-v3-repo/stilra";
-    nixos-x86-64-v3-repo.url = "github:HenrikDK2/nixos-x86-64-v3-repo";
+    stilra = {
+      url = "github:HenrikDK2/Stilra/main";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    nixos-x86-64-v3-repo = {
+      url = "github:HenrikDK2/nixos-x86-64-v3-repo";
+      inputs.stilra.follows = "stilra";
+    };
 
     home-manager = {
       url = "github:nix-community/home-manager";

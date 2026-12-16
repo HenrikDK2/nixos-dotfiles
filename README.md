@@ -66,7 +66,7 @@ nix-switch
 
 Automatic updates check for new dependencies roughly once a day and prepare a new boot generation without rebooting the machine. GameBoost defers updates while a game is running.
 
-Switches should only download, never compile. `nix-cache-miss` lists what a switch would compile because no binary cache has it; `nix-switch` prints the same as a warning, and automatic updates skip an update that would compile. Mesa, the kernel and Stilra come from [nixos-x86-64-v3-repo](https://github.com/HenrikDK2/nixos-x86-64-v3-repo)'s Cachix cache; this repository's own builds (GameBoost, unrar, Steam, TIDAL and a few more, see [`system/core/cache.nix`](system/core/cache.nix)) are pushed by the "Cache packages" workflow after each push to `main`. Discord and lsfg-vk may not be redistributed and are always built locally.
+Switches should only download, never compile. `nix-cache-miss` lists what a switch would compile because no binary cache has it; `nix-switch` prints the same as a warning, and automatic updates skip an update that would compile. Mesa and the kernel come from [nixos-x86-64-v3-repo](https://github.com/HenrikDK2/nixos-x86-64-v3-repo)'s Cachix cache; this repository's own builds (GameBoost, unrar, Steam, TIDAL and a few more, see [`system/core/cache.nix`](system/core/cache.nix)) are pushed by the "Cache packages" workflow after each push to `main`. Stilra is a separate flake input (`main`), so `nix flake update` takes the newest version and builds it locally with x86-64-v3 flags. Discord and lsfg-vk may not be redistributed and are always built locally.
 
 Nix uses automatic build parallelism with CPU and memory safeguards. Run `nix-limited budget` to see the current resource policy.
 
