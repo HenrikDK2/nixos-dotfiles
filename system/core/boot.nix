@@ -54,6 +54,13 @@
     DefaultIPAccounting = false;
   };
 
+  # /tmp is on disk: start each boot empty, and drop the nix develop
+  # directories that leak there before /tmp's own 10-day limit.
+  boot.tmp.cleanOnBoot = true;
+  systemd.tmpfiles.rules = [ "e /tmp/nix-develop-* - - - 1d" ];
+
+  fileSystems."/".options = [ "noatime" ];
+
   systemd.services.post-boot.enable = false;
   systemd.services.linger-users.enable = false;
 
