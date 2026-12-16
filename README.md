@@ -26,11 +26,10 @@ Review these files before the first rebuild:
 
 | File | What to change |
 | --- | --- |
-| [`configuration.nix`](configuration.nix) | Users, desktop profiles, initial passwords, Git identity, networking and shares |
-| [`system/hardware/gpu.nix`](system/hardware/gpu.nix) | GPU configuration |
-| [`system/core/boot.nix`](system/core/boot.nix) | Kernel and boot settings |
-| [`system/core/network.nix`](system/core/network.nix) | Hostname |
-| [`system/services/auto-update/default.nix`](system/services/auto-update/default.nix) | Repository owner for automatic updates (defaults to `henrik`) |
+| [`configuration.nix`](configuration.nix) | `host`: hostname, main user, GPUs (`amd`, `intel`, `nvidia`), `desktop` or `laptop`, Bluetooth, display scale, build cores. Users, desktop profiles, initial passwords, Git identity, networking and shares |
+| [`system/core/host.nix`](system/core/host.nix) | What each `host` option does |
+
+Hardware-specific settings (AMD overclocking and LACT, the performance CPU governor, SATA link power, Bluetooth) follow `host`; [`hosts/example-laptop.nix`](hosts/example-laptop.nix) shows an Intel laptop. Every machine needs an x86-64-v3 CPU (Intel Haswell, AMD Zen 1 or newer); a switch refuses to run on older CPUs.
 
 The flake uses the machine's existing `/etc/nixos/hardware-configuration.nix`. Replace the sample initial password with your own setup before deploying; don't commit real passwords to Git.
 
@@ -66,6 +65,8 @@ nix-switch
 ```
 
 Automatic updates check for new dependencies roughly once a day and prepare a new boot generation without rebooting the machine. GameBoost defers updates while a game is running.
+
+Switches should only download, never compile. `nix-cache-miss` lists what a switch would compile because no binary cache has it; `nix-switch` prints the same as a warning, and automatic updates skip an update that would compile. Mesa, the kernel and Stilra come from [nixos-x86-64-v3-repo](https://github.com/HenrikDK2/nixos-x86-64-v3-repo)'s Cachix cache; this repository's own builds (GameBoost, unrar, Steam, TIDAL and a few more, see [`system/core/cache.nix`](system/core/cache.nix)) are pushed by the "Cache packages" workflow after each push to `main`. Discord and lsfg-vk may not be redistributed and are always built locally.
 
 Nix uses automatic build parallelism with CPU and memory safeguards. Run `nix-limited budget` to see the current resource policy.
 
