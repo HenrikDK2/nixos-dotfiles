@@ -28,7 +28,7 @@ in
           name = nullOr lib.types.str;
           email = nullOr lib.types.str;
         };
-        smb.enable = lib.mkEnableOption "the SMB server and a private Shared folder for this account";
+        smb.enable = lib.mkEnableOption "the SMB server for this account; folders are shared on demand and none is created automatically";
         zerotier = {
           enable = lib.mkEnableOption "the system-wide ZeroTier service for this account";
           autoStart = lib.mkOption {
