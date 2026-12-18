@@ -12,6 +12,10 @@
     };
 
     interactiveShellInit = ''
+      # nix-switch [dev|staging|main]: build Stilra from that branch.
+      complete -c nix-switch -f -n __fish_use_subcommand -a "dev staging main" \
+        -d "Stilra branch"
+
       set fish_greeting
       stty lnext ""
 

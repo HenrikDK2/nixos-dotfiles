@@ -2,6 +2,8 @@
 
 readonly flake="@flake@"
 readonly host="@host@"
+readonly stilra_input="stilra"
+readonly stilra_repo="github:HenrikDK2/Stilra"
 
 readonly memory_high="70%"
 readonly memory_max="85%"
@@ -85,10 +87,13 @@ done
 usage() {
   cat <<'EOF'
 Usage: nix-limited <build|switch|budget> [args...]
+       nix-limited switch [dev|staging|main] [args...]
 
 Commands:
   build   Run a resource-aware Nix build.
   switch  Rebuild NixOS with desktop-friendly resource limits.
+          An optional Stilra branch (dev, staging or main) builds that
+          branch instead of the pinned flake.lock; the lock is not changed.
   budget  Show the resource budget explicitly.
   help    Show this help.
 
@@ -143,6 +148,23 @@ cmd_switch() {
   if (( EUID == 0 )); then
     echo "nix-limited: Run switch as your normal user, without sudo." >&2
     return 1
+  fi
+
+  # An optional leading branch builds Stilra from it without touching
+  # flake.lock.
+  if (( $# > 0 )); then
+    case "$1" in
+      dev | staging | main)
+        set -- --override-input "$stilra_input" \
+          "$stilra_repo/$1" --refresh "${@:2}"
+        ;;
+      -*) ;;
+      *)
+        printf 'nix-limited: Unknown Stilra branch: %s\n' "$1" >&2
+        echo "Usage: nix-switch [dev|staging|main] [args...]" >&2
+        return 1
+        ;;
+    esac
   fi
 
   # Resolve the rebuild executable before requesting elevation.
