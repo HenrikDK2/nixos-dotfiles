@@ -2,7 +2,7 @@
 
 readonly flake="@flake@"
 readonly host="@host@"
-readonly stilra_input="stilra"
+readonly stilra_input="nixos-x86-64-v3-repo/stilra"
 readonly stilra_repo="github:HenrikDK2/Stilra"
 
 readonly memory_high="70%"

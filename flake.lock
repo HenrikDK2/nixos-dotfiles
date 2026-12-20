@@ -118,16 +118,14 @@
         "lookapp": "lookapp",
         "nix-cachyos-kernel": "nix-cachyos-kernel",
         "nixpkgs": "nixpkgs_3",
-        "stilra": [
-          "stilra"
-        ]
+        "stilra": "stilra"
       },
       "locked": {
-        "lastModified": 1797718497,
-        "narHash": "sha256-tQDGhA2l4thIteEJK7uNsDI6rFI4nRUrnYs+4e04Ifg=",
+        "lastModified": 1797771528,
+        "narHash": "sha256-GsR+AYGxX01Tw8+JvPr4VLt4P8+u9mBzx2m2odAcn8Y=",
         "owner": "HenrikDK2",
         "repo": "nixos-x86-64-v3-repo",
-        "rev": "0082f38887a3ad35b0581ba65d56badbe9304a55",
+        "rev": "af0aa788bbc0c6dd945b2a08dec08c2fc13e0f02",
         "type": "github"
       },
       "original": {
@@ -244,7 +242,10 @@
           "nixpkgs"
         ],
         "plasma-manager": "plasma-manager",
-        "stilra": "stilra"
+        "stilra": [
+          "nixos-x86-64-v3-repo",
+          "stilra"
+        ]
       }
     },
     "rust-overlay": {
@@ -272,6 +273,7 @@
     "rust-overlay_2": {
       "inputs": {
         "nixpkgs": [
+          "nixos-x86-64-v3-repo",
           "stilra",
           "lookapp",
           "nixpkgs"
@@ -294,6 +296,7 @@
     "rust-overlay_3": {
       "inputs": {
         "nixpkgs": [
+          "nixos-x86-64-v3-repo",
           "stilra",
           "nixpkgs"
         ]
@@ -316,16 +319,17 @@
       "inputs": {
         "lookapp": "lookapp_2",
         "nixpkgs": [
+          "nixos-x86-64-v3-repo",
           "nixpkgs"
         ],
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1797705392,
-        "narHash": "sha256-QLMvf106k5ZpOx177ieu3qIntSwn+XJPU4A9iuRJaig=",
+        "lastModified": 1797770898,
+        "narHash": "sha256-0rBT7o63Do7uZAsJSxWRnNMItvv0WHpuMh0aKAzNA/Y=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "c94c5138b0ad701fb50f18aeafc843e8a3b2d11a",
+        "rev": "604929c5cae1cb4e5c8f95c6f42cfcf79510d565",
         "type": "github"
       },
       "original": {

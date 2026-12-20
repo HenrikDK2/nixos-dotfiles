@@ -31,7 +31,7 @@ readonly classify='
   | select(flag($e.preferLocalBuild // false) | not)
   | select((($e.allowSubstitutes // true) | tostring) as $s | $s != "" and $s != "false")
   | select([$d.outputs[] | has("hash") or has("method")] | any | not)
-  | [($d.inputs.drvs // $d.inputDrvs // {}) | keys[] | select(compiler) | sub("^[a-z0-9]{32}-"; "") | sub("\\.drv$"; "")] as $why
+  | [($d.inputs.drvs // $d.inputDrvs // {}) | keys[] | sub("^/nix/store/"; "") | select(compiler) | sub("^[a-z0-9]{32}-"; "") | sub("\\.drv$"; "")] as $why
   | select($why != [])
   | "\(.key | sub("^(/nix/store/)?"; "/nix/store/"))\t\($d.name)\t\($why | join(","))"
 '
@@ -52,6 +52,8 @@ Options:
   --host NAME   NixOS configuration to check (default: this machine).
   --flake REF   Flake holding the configuration (default: the dotfiles).
   --warn-only   Print the findings as a warning and exit 0.
+  --refresh     Recheck cached results during evaluation and the dry run.
+  --verbose     Show derivation paths and compiler inputs.
   --porcelain   Print one line per compiled derivation to stdout, for
                 scripts: <drv path> TAB <name> TAB <miss|allowed>.
   -h, --help    Show this help.
@@ -63,11 +65,13 @@ EOF
 
 mode=cache
 warn_only=0
+verbose=0
 porcelain=0
 host="$default_host"
 flake="$default_flake"
 installable=""
 nix_args=()
+query_args=()
 
 # Evaluation options are passed on to Nix; build-only options of
 # `nix build` and `nixos-rebuild` (so callers can pass their arguments
@@ -77,15 +81,20 @@ while (( $# > 0 )); do
     --cache) mode=cache ;;
     --local) mode=local ;;
     --warn-only) warn_only=1 ;;
+    --verbose) verbose=1 ;;
     --porcelain) porcelain=1 ;;
     --host) host="${2:?--host needs a name}"; shift ;;
     --flake) flake="${2:?--flake needs a flake reference}"; shift ;;
     -h | --help) usage; exit 0 ;;
-    --override-input | --override-flake | --option | --arg | --argstr)
+    --refresh | --offline)
+      query_args+=("$1") ;;
+    --option)
+      query_args+=("$1" "${2:?}" "${3:?}"); shift 2 ;;
+    --override-input | --override-flake | --arg | --argstr)
       nix_args+=("$1" "${2:?}" "${3:?}"); shift 2 ;;
     -I | --include | --arg-from-file)
       nix_args+=("$1" "${2:?}"); shift ;;
-    --impure | --show-trace | --refresh | --offline | --no-update-lock-file | \
+    --impure | --show-trace | --no-update-lock-file | \
       --no-write-lock-file | --recreate-lock-file)
       nix_args+=("$1") ;;
     -o | --out-link | --profile | -j | --max-jobs | --cores | --log-format | \
@@ -109,7 +118,7 @@ fail() {
 if [[ "$installable" == /nix/store/*.drv ]]; then
   drv="$installable"
 else
-  drv="$(nix path-info --impure --derivation "${nix_args[@]}" "$installable")" ||
+  drv="$(nix path-info --impure --derivation "${query_args[@]}" "${nix_args[@]}" "$installable")" ||
     fail "could not evaluate $installable"
 fi
 
@@ -127,7 +136,7 @@ else
   dry=(nix build --dry-run "$drv^*")
 fi
 
-"${dry[@]}" 2> "$tmp/dry-run" || {
+"${dry[@]}" "${query_args[@]}" 2> "$tmp/dry-run" || {
   cat "$tmp/dry-run" >&2
   fail "dry run failed"
 }
@@ -144,6 +153,8 @@ if [[ -s "$tmp/built" ]]; then
 fi
 
 found=()
+names=()
+stilra=0
 allowed=()
 while IFS=$'\t' read -r path name why; do
   excepted=0
@@ -157,6 +168,11 @@ while IFS=$'\t' read -r path name why; do
     allowed+=("  $name ($why)")
     (( porcelain )) && printf '%s\t%s\tallowed\n' "$path" "$name"
   else
+    case "$name" in
+      stilra-*) stilra=$((stilra + 1)) ;;
+      security-wrapper-*stilra-wm-*) names+=("Stilra security wrapper") ;;
+      *) names+=("$name") ;;
+    esac
     found+=("  $path"$'\n'"      $why")
     (( porcelain )) && printf '%s\t%s\tmiss\n' "$path" "$name"
   fi
@@ -167,30 +183,40 @@ if (( porcelain )); then
   exit 1
 fi
 
-total="$(wc -l < "$tmp/built")"
-where="binary caches"
-[[ "$mode" == local ]] && where="local store and binary caches"
-
-if (( ${#allowed[@]} > 0 )); then
-  printf 'nix-cache-miss: allowed local builds (see exceptions in the script):\n'
-  printf '%s\n' "${allowed[@]}"
+if (( verbose )); then
+  if (( ${#allowed[@]} )); then
+    printf 'Allowed local builds:\n'
+    printf '%s\n' "${allowed[@]}"
+  fi
+elif (( ${#allowed[@]} && !warn_only )); then
+  printf 'Allowed local builds: %d\n' "${#allowed[@]}"
 fi
 
-if (( ${#found[@]} == 0 )); then
-  printf 'nix-cache-miss: OK, nothing to compile (%s trivial derivations to build).\n' "$total"
+count=${#found[@]}
+if (( count == 0 )); then
+  (( warn_only )) || printf 'No cache misses.\n'
   exit 0
 fi
 
+# Keep the summary short even when a whole desktop changes.
+if (( stilra )); then
+  names=("Stilra ($stilra)" "${names[@]}")
+fi
+if (( ${#names[@]} > 4 )); then
+  names=("${names[@]:0:4}" "+$(( ${#names[@]} - 4 )) more")
+fi
+
 {
-  printf 'nix-cache-miss: %s derivation(s) are not in the %s and would be compiled locally:\n' \
-    "${#found[@]}" "$where"
-  printf '%s\n' "${found[@]}"
-  [[ "$installable" == *nixosConfigurations* ]] && cat <<'EOF'
-Wait for the CI that publishes them to Cachix before switching:
-  - Mesa, the kernel and Stilra: "Update packages" in HenrikDK2/nixos-x86-64-v3-repo
-    (promotes main once pushed; then run `nix flake update` here),
-  - everything else: "Cache packages" in HenrikDK2/nixos-dotfiles, after pushing this repository.
-EOF
+  label="local builds"
+  (( count == 1 )) && label="local build"
+  printf '%d %s: %s' "$count" "$label" "${names[0]}"
+  if (( ${#names[@]} > 1 )); then
+    printf ', %s' "${names[@]:1}"
+  fi
+  printf '\n'
+  if (( verbose )); then
+    printf '%s\n' "${found[@]}"
+  fi
 } >&2
 
 (( warn_only )) && exit 0
