@@ -4,6 +4,7 @@
   home.packages = with pkgs; [
     zed-editor
     nodejs_latest
+    gh
 
     (python3.withPackages (python-pkgs: with python-pkgs; [
         numpy
