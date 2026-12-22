@@ -41,11 +41,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797701612,
-        "narHash": "sha256-vsrt3LMW0FZYh1oYJD2IWq3IHsS3ec9Js1DhaBrWd3U=",
+        "lastModified": 1797947730,
+        "narHash": "sha256-k43TF/UcOVGea9bDjoanhevvhwjc2xe+JACCdN8cMys=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "3c830b3ed879d0919da958ec9f3e30ab54e736bc",
+        "rev": "2bceff1495c3d01fd16f646361c7916b4c1a577c",
         "type": "github"
       },
       "original": {
@@ -100,11 +100,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1797712870,
-        "narHash": "sha256-sU8q6oYL6OP97LaX0pifdPN421wntTiNghNd+PYyA8o=",
+        "lastModified": 1797897492,
+        "narHash": "sha256-9g4RHYpSFoUvbZpYFAPHGZjhkjk67ScandYE+58MiNQ=",
         "owner": "xddxdd",
         "repo": "nix-cachyos-kernel",
-        "rev": "c2cd0f8905daa90e9baa3bd8dd93be8a82355573",
+        "rev": "578f740f7a010b16e39d9d65ee238b027a17df41",
         "type": "github"
       },
       "original": {
@@ -121,11 +121,11 @@
         "stilra": "stilra"
       },
       "locked": {
-        "lastModified": 1797771528,
-        "narHash": "sha256-GsR+AYGxX01Tw8+JvPr4VLt4P8+u9mBzx2m2odAcn8Y=",
+        "lastModified": 1797949971,
+        "narHash": "sha256-fjW4INpJIoG8sVggKubGAA3LXlpBhuUcGm85SFYhWTs=",
         "owner": "HenrikDK2",
         "repo": "nixos-x86-64-v3-repo",
-        "rev": "af0aa788bbc0c6dd945b2a08dec08c2fc13e0f02",
+        "rev": "96ea88b8e1dbf99ced3de03feb508672799f8787",
         "type": "github"
       },
       "original": {
@@ -167,11 +167,11 @@
     },
     "nixpkgs_2": {
       "locked": {
-        "lastModified": 1797663613,
-        "narHash": "sha256-9jjnD44CEUNjsmiDa2a8KeN1Z9ZrAhy3U7OP/SA0Aro=",
+        "lastModified": 1797842711,
+        "narHash": "sha256-HDYiFubeq0jfEPJ3is3NP3YGHf+rMSREwNAyD/3PXIk=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "65f9a5f6d425dbe305d68d05b38ed47e2d852511",
+        "rev": "60de194ac424df6c3e05d66179667dc3e57ce838",
         "type": "github"
       },
       "original": {
@@ -325,11 +325,11 @@
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1797770898,
-        "narHash": "sha256-0rBT7o63Do7uZAsJSxWRnNMItvv0WHpuMh0aKAzNA/Y=",
+        "lastModified": 1797949934,
+        "narHash": "sha256-wKeMLrvnYCHO1FaFD3zEkPiOWUPioTAuGcvpbS/j7LQ=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "604929c5cae1cb4e5c8f95c6f42cfcf79510d565",
+        "rev": "871716f1fbc99bb64f1fca96cecda598fd5d9936",
         "type": "github"
       },
       "original": {
