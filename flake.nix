@@ -16,6 +16,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
+
+    agent-harness = {
+      url = "github:HenrikDK2/agent-harness";
+      flake = false;
+    };
   };
 
   outputs = inputs@{ nixpkgs, nixos-x86-64-v3-repo, home-manager, ... }:

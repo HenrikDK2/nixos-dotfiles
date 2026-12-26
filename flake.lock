@@ -1,5 +1,21 @@
 {
   "nodes": {
+    "agent-harness": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798301339,
+        "narHash": "sha256-WNTpe1vlUfm7c/O52rZwoUiY6fkXD2GGsvURVTr+l3g=",
+        "owner": "HenrikDK2",
+        "repo": "agent-harness",
+        "rev": "b6dc291bd582f0b7dac5f38d64b1fe9013bca493",
+        "type": "github"
+      },
+      "original": {
+        "owner": "HenrikDK2",
+        "repo": "agent-harness",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -235,6 +251,7 @@
     },
     "root": {
       "inputs": {
+        "agent-harness": "agent-harness",
         "home-manager": "home-manager",
         "nixos-x86-64-v3-repo": "nixos-x86-64-v3-repo",
         "nixpkgs": [
