@@ -38,6 +38,16 @@ let
     [ "{file:../docs/agents/" "{file:docs/agents/" ]
     [ "{file:${harnessDir}/docs/agents/" "{file:${harnessDir}/docs/agents/" ]
     (builtins.readFile "${harnessSrc}/.opencode/opencode.jsonc");
+
+  globalInstructions = ''
+    # Global agent rules
+
+    Before reporting ready, read in full via `read` (never `outline`/`find`), except text already in your system prompt; failure -> `BLOCKED <path>`.
+    - All: `${harnessDir}/docs/agents/rules/shared.md` and role prompt, plus files it says to read.
+    - Initial thread whose brief names no `role:` (`lead`): `${harnessDir}/docs/agents/roles/lead.md`, `${harnessDir}/docs/agents/checklists/code.md`, `${harnessDir}/docs/agents/rules/planning.md`, `${harnessDir}/docs/agents/rules/token-quality.md`, active `${harnessDir}/docs/agents/providers/{anthropic,openai,google}.md`, and any repo-local `AGENTS.md`.
+    - Use `agent read`, `agent find`, and `agent outline` for bounded lookups.
+    - Load global harness rules first; a repository's `AGENTS.md` and `docs/agents/` overlays win only on explicit contradiction.
+  '';
 in
 {
   home.packages = [
@@ -52,6 +62,12 @@ in
   xdg.configFile."opencode/opencode.jsonc".text = opencodeConfig;
   xdg.configFile."opencode/commands/grill-me.md".source = "${harnessSrc}/.opencode/commands/grill-me.md";
   xdg.configFile."opencode/skills/grill-me".source = "${harnessSrc}/skills/grill-me";
+
+  # Global agent instructions across hosts.
+  home.file.".claude/CLAUDE.md".text = globalInstructions;
+  home.file.".codex/AGENTS.md".text = globalInstructions;
+  home.file.".gemini/GEMINI.md".text = globalInstructions;
+  home.file.".agents/AGENTS.md".text = globalInstructions;
 
   # Gemini / Antigravity and Codex / T3 Code global hooks & skills.
   home.file.".gemini/config/hooks.json".text = sessionStartJsonHook + "\n";
