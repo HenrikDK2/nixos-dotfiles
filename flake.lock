@@ -3,11 +3,11 @@
     "agent-harness": {
       "flake": false,
       "locked": {
-        "lastModified": 1798370120,
-        "narHash": "sha256-Atbj3f+Emee69w6H099Rdp5aviaam2OBkMH5icKjDjQ=",
+        "lastModified": 1798389289,
+        "narHash": "sha256-6Tzm7Q1cL47qUbge+eT/KJH5QOvytbKwB6Z3rzRl+o4=",
         "owner": "HenrikDK2",
         "repo": "agent-harness",
-        "rev": "c5fff82570c2db60f663b7a0a8323d8a44adae38",
+        "rev": "740920a9ef209703e610bbffe4ec07da7fd1e77a",
         "type": "github"
       },
       "original": {
@@ -137,11 +137,11 @@
         "stilra": "stilra"
       },
       "locked": {
-        "lastModified": 1798207148,
-        "narHash": "sha256-xZX6W1J8j3ZRqk9kqR6bfbD0XV1aUJ2ryOPjwuc0Zrs=",
+        "lastModified": 1798386056,
+        "narHash": "sha256-2oHceXTAnURPoXVBZQRRm9iEOWGeCTKgO5sywkSCunE=",
         "owner": "HenrikDK2",
         "repo": "nixos-x86-64-v3-repo",
-        "rev": "d2cd1a4ced4f75b3a0ada772562083de8161b8a3",
+        "rev": "6708532866bcd950b8e391a7ef631fc31da30425",
         "type": "github"
       },
       "original": {
@@ -342,11 +342,11 @@
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1797962693,
-        "narHash": "sha256-8W0M3RQ65Q3u97u2udKyhCyZZIcal6EUxlmv6SMKPE0=",
+        "lastModified": 1798384524,
+        "narHash": "sha256-MoC4/fBpft9lz90S02FubmRRYM+n82U6NYhJU+fS+h4=",
         "owner": "HenrikDK2",
         "repo": "Stilra",
-        "rev": "c03d730fa63ab0c6982472cb3d8e2d634ada15d8",
+        "rev": "4b46f37bc2d9a966cf191f275a5df2474c1f9b68",
         "type": "github"
       },
       "original": {
