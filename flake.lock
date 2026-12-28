@@ -3,11 +3,11 @@
     "agent-harness": {
       "flake": false,
       "locked": {
-        "lastModified": 1798482249,
-        "narHash": "sha256-A973I0rME122qZk7WURPARTWhFUbYzjis3k3zX4/35w=",
+        "lastModified": 1798484130,
+        "narHash": "sha256-Hk2QPbaPXPjwhJZaBmOcFiQGun9l1nxFceGRvcRtg4M=",
         "owner": "HenrikDK2",
         "repo": "agent-harness",
-        "rev": "a35dd8c5389b7e374d469846346297cac453eca8",
+        "rev": "be7c5d3ea9939648d5d052fbcc5c197bedada593",
         "type": "github"
       },
       "original": {
