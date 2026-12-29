@@ -3,11 +3,11 @@
     "agent-harness": {
       "flake": false,
       "locked": {
-        "lastModified": 1798484130,
-        "narHash": "sha256-Hk2QPbaPXPjwhJZaBmOcFiQGun9l1nxFceGRvcRtg4M=",
+        "lastModified": 1798526944,
+        "narHash": "sha256-A7D2cZk+tCGqvvx1AjKL5imsO1Baw9wA57PWxhKYEM8=",
         "owner": "HenrikDK2",
         "repo": "agent-harness",
-        "rev": "be7c5d3ea9939648d5d052fbcc5c197bedada593",
+        "rev": "b39bd64a1a3b57b9689905d2e717bff3f2b8f211",
         "type": "github"
       },
       "original": {
@@ -57,11 +57,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798411770,
-        "narHash": "sha256-Fq6dx5k1qIfEomYQ8AI6b6bGb654LTu9h2vHEw7RZeE=",
+        "lastModified": 1798514847,
+        "narHash": "sha256-3JEi7V0iguDOFAt252uRymEme2RdtOt9zOkLywt3ktw=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "3162f22b2dec3fb49ae04d8b03f50a3cc251f086",
+        "rev": "eb92f53d53ba13dfb5066c8441e845a808005fd5",
         "type": "github"
       },
       "original": {
