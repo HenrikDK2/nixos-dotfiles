@@ -2,10 +2,19 @@
 
 let
   harnessSrc = inputs.agent-harness;
+  # The source with the program built into it as bin/agent. An older source has a bin/agent of its own.
+  harness =
+    if !builtins.pathExists "${harnessSrc}/package.nix" then harnessSrc
+    else pkgs.runCommand "agent-harness" { } ''
+      cp -r ${harnessSrc} $out
+      chmod -R u+w $out
+      mkdir -p $out/bin
+      cp ${(import "${harnessSrc}/package.nix" { inherit pkgs; }).program}/bin/agent $out/bin/agent
+    '';
 
   agentCli = pkgs.runCommand "agent-harness-cli" { } ''
     mkdir -p $out/bin
-    ln -s ${harnessSrc}/bin/agent $out/bin/agent
+    ln -s ${harness}/bin/agent $out/bin/agent
   '';
 in
 {
@@ -15,7 +24,7 @@ in
   ];
 
   # Stable human-readable path to the pinned harness checkout.
-  xdg.configFile."agent-harness".source = harnessSrc;
+  xdg.configFile."agent-harness".source = harness;
 
   # Skills, through the live link, so that `tests/ship` can add and remove them without a rebuild.
   home.file = lib.mkMerge (
