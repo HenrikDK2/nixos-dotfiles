@@ -27,7 +27,7 @@ in
           force = true;
         };
       }) (lib.attrNames (builtins.readDir "${harnessSrc}/skills"))
-    ) [ ".agents/skills" ".claude/skills" ".config/opencode/skills" ]
+    ) [ ".agents/skills" ".claude/skills" ".config/opencode/skills" ".gemini/config/skills" ]
     ++ [
       {
         # Global agent instructions per host.
