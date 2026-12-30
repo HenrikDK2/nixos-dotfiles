@@ -18,8 +18,14 @@ in
   xdg.configFile."agent-harness".source = harnessSrc;
 
   # Skills (OpenCode & generic ~/.agents).
+  xdg.configFile."opencode/skills/docs-trim".source = "${harnessSrc}/skills/docs-trim";
+  home.file.".agents/skills/docs-trim".source = "${harnessSrc}/skills/docs-trim";
+  xdg.configFile."opencode/skills/goal-prompt".source = "${harnessSrc}/skills/goal-prompt";
+  home.file.".agents/skills/goal-prompt".source = "${harnessSrc}/skills/goal-prompt";
   xdg.configFile."opencode/skills/grill-me".source = "${harnessSrc}/skills/grill-me";
   home.file.".agents/skills/grill-me".source = "${harnessSrc}/skills/grill-me";
+  xdg.configFile."opencode/skills/optimize".source = "${harnessSrc}/skills/optimize";
+  home.file.".agents/skills/optimize".source = "${harnessSrc}/skills/optimize";
 
   # Global agent instructions per host.
   home.file.".claude/CLAUDE.md".source = "${harnessSrc}/AGENTS.md";
