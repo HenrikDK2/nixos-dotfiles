@@ -17,21 +17,27 @@ in
   # Stable human-readable path to the pinned harness checkout.
   xdg.configFile."agent-harness".source = harnessSrc;
 
-  # Skills (OpenCode & generic ~/.agents).
-  xdg.configFile."opencode/skills/docs-trim".source = "${harnessSrc}/skills/docs-trim";
-  home.file.".agents/skills/docs-trim".source = "${harnessSrc}/skills/docs-trim";
-  xdg.configFile."opencode/skills/goal-prompt".source = "${harnessSrc}/skills/goal-prompt";
-  home.file.".agents/skills/goal-prompt".source = "${harnessSrc}/skills/goal-prompt";
-  xdg.configFile."opencode/skills/grill-me".source = "${harnessSrc}/skills/grill-me";
-  home.file.".agents/skills/grill-me".source = "${harnessSrc}/skills/grill-me";
-  xdg.configFile."opencode/skills/optimize".source = "${harnessSrc}/skills/optimize";
-  home.file.".agents/skills/optimize".source = "${harnessSrc}/skills/optimize";
-
-  # Global agent instructions per host.
-  home.file.".claude/CLAUDE.md".source = "${harnessSrc}/AGENTS.md";
-  home.file.".codex/AGENTS.md".source = "${harnessSrc}/AGENTS.md";
-  home.file.".gemini/GEMINI.md".source = "${harnessSrc}/AGENTS.md";
-  home.file.".agents/AGENTS.md".source = "${harnessSrc}/AGENTS.md";
+  # Skills, through the live link, so that `tests/ship` can add and remove them without a rebuild.
+  home.file = lib.mkMerge (
+    lib.concatMap (
+      folder:
+      map (skill: {
+        "${folder}/${skill}" = {
+          source = config.lib.file.mkOutOfStoreSymlink "${config.xdg.configHome}/agent-harness/skills/${skill}";
+          force = true;
+        };
+      }) (lib.attrNames (builtins.readDir "${harnessSrc}/skills"))
+    ) [ ".agents/skills" ".claude/skills" ".config/opencode/skills" ]
+    ++ [
+      {
+        # Global agent instructions per host.
+        ".claude/CLAUDE.md".source = "${harnessSrc}/AGENTS.md";
+        ".codex/AGENTS.md".source = "${harnessSrc}/AGENTS.md";
+        ".gemini/GEMINI.md".source = "${harnessSrc}/AGENTS.md";
+        ".agents/AGENTS.md".source = "${harnessSrc}/AGENTS.md";
+      }
+    ]
+  );
 
   # Merge harness defaults & hooks into ~/.claude/settings.json without clobbering
   # Claude Code's own dynamic settings (e.g. model, effortLevel).
