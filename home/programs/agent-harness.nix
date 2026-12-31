@@ -37,18 +37,21 @@ in
         };
       }) (lib.attrNames (builtins.readDir "${harnessSrc}/skills"))
     ) [ ".agents/skills" ".claude/skills" ".config/opencode/skills" ".gemini/config/skills" ]
-    ++ [
-      {
-        # Global agent instructions per host.
-        ".claude/CLAUDE.md".source = "${harnessSrc}/AGENTS.md";
-        ".codex/AGENTS.md".source = "${harnessSrc}/AGENTS.md";
-        ".gemini/GEMINI.md".source = "${harnessSrc}/AGENTS.md";
-        ".agents/AGENTS.md".source = "${harnessSrc}/AGENTS.md";
-      }
-    ]
+    # Global agent instructions per host, live in the same way.
+    ++ map (file: {
+      ${file} = {
+        source = config.lib.file.mkOutOfStoreSymlink "${config.xdg.configHome}/agent-harness/AGENTS.md";
+        force = true;
+      };
+    }) [ ".claude/CLAUDE.md" ".codex/AGENTS.md" ".gemini/GEMINI.md" ".agents/AGENTS.md" ]
   );
 
-  # Merge harness defaults & hooks into ~/.claude/settings.json without clobbering
+  # The harness sets up its own hooks, for every app, as after each `tests/ship`.
+  home.activation.agentHarnessHooks = lib.hm.dag.entryAfter [ "linkGeneration" "installPackages" "claudeSettings" ] ''
+    PATH=${lib.escapeShellArg "${config.home.profileDirectory}/bin"}:"$PATH" run ${harness}/bin/agent harness hooks || warnEcho "agent harness hooks failed"
+  '';
+
+  # Merge harness defaults into ~/.claude/settings.json without clobbering
   # Claude Code's own dynamic settings (e.g. model, effortLevel).
   home.activation.claudeSettings =
     let
@@ -87,20 +90,6 @@ in
               "mcp__claude-code-remote__list_computer_folders"
               "mcp__claude-code-remote__request_computer_folder"
             ];
-            hooks = {
-              PreToolUse = [
-                {
-                  matcher = "Bash";
-                  hooks = [
-                    {
-                      type = "command";
-                      command = "agent harness guard";
-                      timeout = 5;
-                    }
-                  ];
-                }
-              ];
-            };
           };
         }}
       fi
